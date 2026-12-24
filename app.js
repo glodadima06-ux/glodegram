@@ -3,237 +3,178 @@ import {
   getFirestore,
   collection,
   doc,
+  getDoc,
+  getDocs,
   setDoc,
   addDoc,
   updateDoc,
   deleteDoc,
-  onSnapshot,
   query,
   orderBy,
-  serverTimestamp,
+  onSnapshot,
   arrayUnion,
   arrayRemove,
+  serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+// ============================================================
+// FIREBASE CONFIG
+// ============================================================
 const firebaseConfig = {
-  apiKey: "AIzaSyDemoKeySiteC4747",
-  authDomain: "site-c4747.firebaseapp.com",
   projectId: "site-c4747",
-  storageBucket: "site-c4747.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:sitec4747",
+  authDomain: "site-c4747.firebaseapp.com",
+  storageBucket: "site-c4747.firebasestorage.app",
 };
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-const COLORS = ["#3390ec", "#5865F2", "#7c3aed", "#ec4899", "#10b981", "#f59e0b", "#ef4444"];
-const STATUS_PRESETS = ["На связи", "Занят", "Не беспокоить", "В пути", "Кожу код"];
-const SESSION_KEY = "glodegram_v5_user_id";
-const ONLINE_THRESHOLD_MS = 45000;
+// ============================================================
+// CONSTANTS & STATE
+// ============================================================
+const SESSION_KEY = "glodegram_session_uid";
+const AVATAR_COLORS = [
+  "#3b82f6",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#6366f1",
+  "#06b6d4",
+  "#84cc16",
+  "#64748b",
+];
+const STATUS_PRESETS = ["В сети", "Работаю", "На связи", "Не беспокоить", "В пути"];
 
 const state = {
   currentUser: null,
   users: [],
+  usersMap: new Map(),
   posts: [],
   groups: [],
   channels: [],
-  activeFilter: "all",
+  activeTab: "feed",
+  chatFilter: "all",
   chatSearch: "",
-  activeRoom: { type: "global", id: "global" },
-  hasSelectedRoom: false,
-  lastRoomPreviews: {},
-  roomMessages: [],
-  roomUnsub: null,
+  activeChat: null, // { type: 'global' | 'dm' | 'group' | 'channel', id: string }
+  messagesUnsub: null,
+  activeMessages: [],
+  editingMsg: null, // { id, text }
+  contextMsg: null, // message object for context menu
+  authSelectedColor: AVATAR_COLORS[0],
+  settingsSelectedColor: AVATAR_COLORS[0],
+  postDraftImage: null,
+  groupDraftAvatar: null,
+  channelDraftAvatar: null,
   repostPostId: null,
-  postImageDataUrl: "",
-  expandedComments: {},
-  groupAvatarDataUrl: "",
-  channelAvatarDataUrl: "",
-  selectedColor: COLORS[0],
-  presenceTimer: null,
-  voiceRecorder: null,
-  voiceChunks: [],
-  voiceTimer: null,
-  circleRecorder: null,
-  circleChunks: [],
-  circleStream: null,
-  circleTimer: null,
-  callPc: null,
+  mediaRecorder: null,
+  mediaStream: null,
+  recordTimer: null,
+  recordingType: null,
 };
 
+// ============================================================
+// DOM HELPERS
+// ============================================================
 const $ = (id) => document.getElementById(id);
 
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 function showToast(msg, type = "info") {
+  const container = $("toastContainer");
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   el.textContent = msg;
-  $("toastContainer").appendChild(el);
+  container.appendChild(el);
   setTimeout(() => el.remove(), 3000);
 }
 
-function setLoading(v) {
-  $("loadingOverlay").classList.toggle("hidden", !v);
-}
-
-async function hashPassword(password) {
-  const data = new TextEncoder().encode(password);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function isDeveloper(user) {
-  if (!user) return false;
-  return Boolean(user.isDev || user.role === "developer" || user.nickname?.toLowerCase() === "developer");
-}
-
-function getUserById(id) {
-  return state.users.find((u) => u.id === id) || null;
-}
-
-function escapeHtml(s = "") {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-function escapeAttr(s = "") {
-  return escapeHtml(s);
-}
-
-function getDateFromTs(ts) {
-  if (!ts) return null;
-  if (typeof ts.toDate === "function") return ts.toDate();
-  const d = new Date(ts);
-  return Number.isNaN(d.getTime()) ? null : d;
+function setLoading(flag) {
+  $("loadingOverlay").classList.toggle("hidden", !flag);
 }
 
 function formatTime(ts) {
-  const d = getDateFromTs(ts);
-  if (!d) return "";
+  if (!ts) return "";
+  const d = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
-/* ===== РЕАЛЬНЫЙ ОНЛАЙН-СТАТУС ===== */
+function formatLastSeen(user) {
+  if (!user) return "Не в сети";
+  const last = user.lastSeen;
+  const d = last && typeof last.toDate === "function" ? last.toDate() : last ? new Date(last) : null;
+  if (d && Date.now() - d.getTime() < 2 * 60 * 1000) {
+    return "В сети";
+  }
+  if (!d || Number.isNaN(d.getTime())) return "Не в сети";
+  return `Был(а) в ${d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 function isUserOnline(user) {
-  if (!user || user.offline) return false;
-  const lastSeenDate = getDateFromTs(user.lastSeen);
-  if (!lastSeenDate) return false;
-  return Date.now() - lastSeenDate.getTime() < ONLINE_THRESHOLD_MS;
+  return formatLastSeen(user) === "В сети";
 }
 
-function getOnlineStatusText(user) {
-  if (isUserOnline(user)) return "В сети";
-  const lastSeenTime = formatTime(user?.lastSeen);
-  return lastSeenTime ? `Был(а) в ${lastSeenTime}` : "Не в сети";
+function getDmRoomId(uidA, uidB) {
+  return [uidA, uidB].sort().join("__");
 }
 
-function renderOnlineStatusHTML(user, extraClass = "") {
-  const online = isUserOnline(user);
-  return `
-    <span class="online-status-row ${online ? "is-online" : ""} ${extraClass}">
-      <span class="online-dot"></span>
-      <span>${escapeHtml(getOnlineStatusText(user))}</span>
-    </span>
-  `;
+function normalizeNickname(nick) {
+  return String(nick || "").trim().toLowerCase().replace(/[^a-z0-9а-яё_-]/gi, "");
 }
 
-async function touchPresence(offline = false) {
-  if (!state.currentUser) return;
-  try {
-    const payload = offline
-      ? { offline: true }
-      : { offline: false, lastSeen: serverTimestamp() };
-    await updateDoc(doc(db, "users", state.currentUser.id), payload);
-  } catch (err) {
-    console.error("Presence update error:", err);
+function avatarHtml(entity, sizeClass = "avatar-md") {
+  const name = entity?.nickname || entity?.name || "G";
+  const letter = escapeHtml(name.charAt(0).toUpperCase());
+  const color = entity?.avatarColor || "#3b82f6";
+  if (entity?.avatarUrl) {
+    return `<div class="avatar ${sizeClass}" style="background:${color};"><img src="${escapeHtml(entity.avatarUrl)}" alt="${escapeHtml(name)}" /></div>`;
   }
+  return `<div class="avatar ${sizeClass}" style="background:${color};">${letter}</div>`;
 }
 
-function startPresenceLoop() {
-  stopPresenceLoop();
-  if (!state.currentUser) return;
-  if (!document.hidden) {
-    touchPresence(false);
-  }
-  state.presenceTimer = setInterval(() => {
-    if (state.currentUser && !document.hidden) {
-      touchPresence(false);
-    }
-  }, 25000);
-}
-
-function stopPresenceLoop() {
-  if (state.presenceTimer) {
-    clearInterval(state.presenceTimer);
-    state.presenceTimer = null;
-  }
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (!state.currentUser) return;
-  if (document.hidden) {
-    touchPresence(true);
+function setAvatarElement(el, entity) {
+  if (!el) return;
+  const name = entity?.nickname || entity?.name || "G";
+  el.style.background = entity?.avatarColor || "#3b82f6";
+  if (entity?.avatarUrl) {
+    el.innerHTML = `<img src="${escapeHtml(entity.avatarUrl)}" alt="${escapeHtml(name)}" />`;
   } else {
-    touchPresence(false);
+    el.textContent = name.charAt(0).toUpperCase();
   }
-});
-
-window.addEventListener("beforeunload", () => {
-  if (!state.currentUser) return;
-  updateDoc(doc(db, "users", state.currentUser.id), { offline: true }).catch(() => {});
-});
-
-setInterval(() => {
-  if (!state.currentUser) return;
-  renderFriends();
-  syncAuthUI();
-  if (state.hasSelectedRoom && state.activeRoom.type === "dm") {
-    const peerId = state.activeRoom.id.split("__").find((x) => x !== state.currentUser.id);
-    const peer = getUserById(peerId);
-    if (peer) {
-      const subEl = $("activeChatSub");
-      subEl.textContent = getOnlineStatusText(peer);
-      subEl.classList.toggle("is-online", isUserOnline(peer));
-    }
-  }
-}, 10000);
-
-function renderAvatarHTML(entity, sizeClass = "avatar-md") {
-  const name = entity?.nickname || entity?.name || "?";
-  const initial = name.trim().charAt(0).toUpperCase() || "?";
-  const color = entity?.color || "#3390ec";
-  const avatarSrc = entity?.avatar || entity?.avatarUrl || "";
-  if (avatarSrc) {
-    return `<span class="avatar ${sizeClass}" style="background:${color}"><img src="${escapeAttr(avatarSrc)}" alt="${escapeAttr(name)}" /></span>`;
-  }
-  return `<span class="avatar ${sizeClass}" style="background:${color}">${escapeHtml(initial)}</span>`;
 }
 
-function compressImageFile(file, maxSize = 256, quality = 0.82) {
+async function compressImageFile(file, maxSide = 480, quality = 0.78) {
   return new Promise((resolve, reject) => {
-    if (!file) return resolve("");
     const reader = new FileReader();
-    reader.onerror = reject;
     reader.onload = () => {
       const img = new Image();
-      img.onerror = reject;
       img.onload = () => {
-        const canvas = document.createElement("canvas");
-        let w = img.width;
-        let h = img.height;
-        if (w > h && w > maxSize) {
-          h = Math.round((h * maxSize) / w);
-          w = maxSize;
-        } else if (h >= w && h > maxSize) {
-          w = Math.round((w * maxSize) / h);
-          h = maxSize;
+        let { width, height } = img;
+        if (width > height && width > maxSide) {
+          height = Math.round((height * maxSide) / width);
+          width = maxSide;
+        } else if (height > maxSide) {
+          width = Math.round((width * maxSide) / height);
+          height = maxSide;
         }
-        canvas.width = w;
-        canvas.height = h;
-        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL("image/jpeg", quality));
       };
+      img.onerror = reject;
       img.src = reader.result;
     };
+    reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 }
@@ -247,1234 +188,175 @@ function blobToDataUrl(blob) {
   });
 }
 
-function renderMediaHTML(url, mediaClass = "post-media-wrap") {
-  if (!url) return "";
-  const clean = escapeAttr(url.trim());
-  if (/\.mp4(\?|$)|\.webm(\?|$)|\.mov(\?|$)/i.test(clean)) {
-    return `<div class="${mediaClass}"><video src="${clean}" controls playsinline></video></div>`;
-  }
-  return `<div class="${mediaClass}"><img src="${clean}" alt="Медиа" loading="lazy" /></div>`;
+function closeModal(id) {
+  $(id)?.classList.add("hidden");
 }
 
-function formatMessagePreview(m) {
-  if (!m) return "Нет сообщений";
-  if (m.circleUrl) return "⭕ Видеокружок";
-  if (m.audioUrl) return "🎤 Голосовое сообщение";
-  if (m.mediaUrl) return "📷 Фото";
-  return m.text || "Сообщение";
+function openModal(id) {
+  $(id)?.classList.remove("hidden");
 }
 
-function syncComposerButtons() {
-  const hasText = Boolean($("chatInput").value.trim());
-  $("chatMediaActions").classList.toggle("hidden", hasText);
-  $("chatSendBtn").classList.toggle("hidden", !hasText);
+function closeAllDropdowns() {
+  $("brandDropdown")?.classList.add("hidden");
+  $("mobileBrandDropdown")?.classList.add("hidden");
+  hideMsgContextMenu();
 }
 
-function setMobileChatOpen(open) {
-  const panel = $("tab-chats");
-  const isMobile = window.innerWidth <= 820;
-  panel.classList.toggle("chat-room-open", isMobile && open && state.hasSelectedRoom);
-  document.body.classList.toggle("mobile-chat-open", isMobile && open && state.hasSelectedRoom);
+function hideMsgContextMenu() {
+  $("msgContextMenu")?.classList.add("hidden");
+  state.contextMsg = null;
 }
 
-window.addEventListener("resize", () => setMobileChatOpen(state.hasSelectedRoom));
-
-/* ===== ЦВЕТОВЫЕ ПАЛИТРЫ ===== */
-function renderColorPickers() {
-  const build = (containerId, onPick) => {
-    const el = $(containerId);
-    el.innerHTML = "";
-    COLORS.forEach((c) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = `color-swatch ${state.selectedColor === c ? "active" : ""}`;
-      b.style.background = c;
-      b.onclick = () => {
-        state.selectedColor = c;
-        onPick(c);
-        renderColorPickers();
-      };
-      el.appendChild(b);
+// ============================================================
+// AUTH
+// ============================================================
+function renderColorPicker(containerId, selectedColor, onPick) {
+  const el = $(containerId);
+  if (!el) return;
+  el.innerHTML = AVATAR_COLORS.map(
+    (c) =>
+      `<button type="button" class="color-swatch ${c === selectedColor ? "active" : ""}" style="background:${c};" data-color="${c}" aria-label="Цвет ${c}"></button>`
+  ).join("");
+  el.querySelectorAll(".color-swatch").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      el.querySelectorAll(".color-swatch").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      onPick(btn.dataset.color);
     });
-  };
-  build("authColorPicker", () => updateAuthPreview());
-  build("settingsColorPicker", () => {});
+  });
 }
 
 function updateAuthPreview() {
   const nick = $("authNickname").value.trim() || "G";
-  const prev = $("authAvatarPreview");
-  prev.textContent = nick.charAt(0).toUpperCase();
-  prev.style.background = state.selectedColor;
+  const preview = $("authAvatarPreview");
+  preview.style.background = state.authSelectedColor;
+  preview.textContent = nick.charAt(0).toUpperCase();
 }
 
-/* ===== АВТОРИЗАЦИЯ ===== */
-$("authNickname").addEventListener("input", updateAuthPreview);
-
-$("authForm").addEventListener("submit", async (e) => {
+async function handleAuthSubmit(e) {
   e.preventDefault();
-  const nickname = $("authNickname").value.trim();
-  const password = $("authPassword").value;
-  if (!nickname || password.length < 4) return;
+  const nick = $("authNickname").value.trim();
+  const pass = $("authPassword").value;
+  const uid = normalizeNickname(nick);
+  const errEl = $("authError");
+  errEl.classList.add("hidden");
+
+  if (!uid || uid.length < 2) {
+    errEl.textContent = "Введите корректный никнейм (минимум 2 символа).";
+    errEl.classList.remove("hidden");
+    return;
+  }
 
   setLoading(true);
-  $("authError").classList.add("hidden");
   try {
-    const userId = encodeURIComponent(nickname.toLowerCase());
-    const passHash = await hashPassword(password);
-    const ref = doc(db, "users", userId);
-    const existing = state.users.find((u) => u.id === userId);
+    const userRef = doc(db, "users", uid);
+    const snap = await getDoc(userRef);
 
-    if (existing) {
-      if (existing.passHash && existing.passHash !== passHash) {
-        $("authError").textContent = "Неверный пароль для этого никнейма.";
-        $("authError").classList.remove("hidden");
+    if (snap.exists()) {
+      const data = snap.data();
+      if (data.password !== pass) {
+        errEl.textContent = "Неверный пароль для этого никнейма.";
+        errEl.classList.remove("hidden");
         setLoading(false);
         return;
       }
-      await updateDoc(ref, {
-        color: state.selectedColor,
-        offline: false,
-        lastSeen: serverTimestamp(),
-      });
+      await updateDoc(userRef, { lastSeen: serverTimestamp() });
+      state.currentUser = { id: uid, ...data };
     } else {
-      await setDoc(ref, {
-        nickname,
-        passHash,
-        color: state.selectedColor,
-        status: "",
-        offline: false,
-        lastSeen: serverTimestamp(),
+      const newUser = {
+        nickname: nick,
+        username: uid,
+        password: pass,
+        avatarColor: state.authSelectedColor,
+        avatarUrl: "",
+        status: "В сети",
+        isAdmin: false,
+        blacklist: [],
         createdAt: serverTimestamp(),
-      });
+        lastSeen: serverTimestamp(),
+      };
+      await setDoc(userRef, newUser);
+      state.currentUser = { id: uid, ...newUser };
     }
 
-    localStorage.setItem(SESSION_KEY, userId);
-    showToast(`Добро пожаловать, ${nickname}!`, "success");
+    localStorage.setItem(SESSION_KEY, uid);
+    enterApp();
   } catch (err) {
     console.error(err);
-    showToast("Ошибка авторизации", "error");
+    errEl.textContent = "Ошибка входа: " + (err.message || err);
+    errEl.classList.remove("hidden");
   } finally {
     setLoading(false);
   }
-});
-
-/* ===== ВЫПАДАЮЩЕЕ МЕНЮ GLODEGRAM ▾ ===== */
-function closeAllDropdowns() {
-  $("brandDropdown").classList.add("hidden");
-  $("mobileBrandDropdown").classList.add("hidden");
-  $("brandMenuBtn").setAttribute("aria-expanded", "false");
-  $("mobileBrandMenuBtn").setAttribute("aria-expanded", "false");
 }
 
-function toggleDropdown(btnId, menuId) {
-  const menu = $(menuId);
-  const willOpen = menu.classList.contains("hidden");
-  closeAllDropdowns();
-  if (willOpen) {
-    menu.classList.remove("hidden");
-    $(btnId).setAttribute("aria-expanded", "true");
+async function restoreSession() {
+  const uid = localStorage.getItem(SESSION_KEY);
+  if (!uid) return;
+  setLoading(true);
+  try {
+    const snap = await getDoc(doc(db, "users", uid));
+    if (snap.exists()) {
+      state.currentUser = { id: uid, ...snap.data() };
+      await updateDoc(doc(db, "users", uid), { lastSeen: serverTimestamp() });
+      enterApp();
+    } else {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch (err) {
+    console.error(err);
+  } finally {
+    setLoading(false);
   }
 }
 
-$("brandMenuBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleDropdown("brandMenuBtn", "brandDropdown");
-});
-
-$("mobileBrandMenuBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleDropdown("mobileBrandMenuBtn", "mobileBrandDropdown");
-});
-
-document.addEventListener("click", (e) => {
-  if (!e.target.closest(".brand-menu-wrap")) closeAllDropdowns();
-  if (e.target.classList.contains("modal-backdrop")) e.target.classList.add("hidden");
-});
-
-document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-  btn.addEventListener("click", () => $(btn.dataset.closeModal).classList.add("hidden"));
-});
-
-document.querySelectorAll(".dropdown-item[data-action]").forEach((item) => {
-  item.addEventListener("click", () => {
-    closeAllDropdowns();
-    const action = item.dataset.action;
-    if (action === "create-group") openCreateGroupModal();
-    if (action === "create-channel") openCreateChannelModal();
-    if (action === "open-settings") openSettingsModal();
-    if (action === "switch-account") {
-      touchPresence(true);
-      stopPresenceLoop();
-      localStorage.removeItem(SESSION_KEY);
-      state.currentUser = null;
-      syncAuthUI();
-      $("authNickname").value = "";
-      $("authPassword").value = "";
-      $("authNickname").focus();
-    }
-    if (action === "logout") logoutUser();
-  });
-});
-
-async function logoutUser() {
-  await touchPresence(true);
-  stopPresenceLoop();
+function logout() {
   localStorage.removeItem(SESSION_KEY);
   state.currentUser = null;
-  state.hasSelectedRoom = false;
-  setMobileChatOpen(false);
-  syncAuthUI();
-  showToast("Вы вышли из аккаунта");
-}
-
-$("profileLogoutBtn").addEventListener("click", logoutUser);
-
-/* ===== НАВИГАЦИЯ ===== */
-function switchTab(tab) {
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-  document.querySelectorAll(".nav-item, .bottom-nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  touchPresence(false);
-  if (tab === "chats") {
-    renderChatRooms();
-    $("chatEmptyPlaceholder").classList.toggle("hidden", state.hasSelectedRoom);
-    $("chatActiveView").classList.toggle("hidden", !state.hasSelectedRoom);
-    if (state.hasSelectedRoom) subscribeActiveRoom();
-  } else {
-    document.body.classList.remove("mobile-chat-open");
+  if (state.messagesUnsub) {
+    state.messagesUnsub();
+    state.messagesUnsub = null;
   }
+  $("appShell").classList.add("hidden");
+  $("bottomNav").classList.add("hidden");
+  $("authScreen").classList.remove("hidden");
+  closeAllDropdowns();
 }
 
-document.querySelectorAll(".nav-item, .bottom-nav-item").forEach((btn) => {
-  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-});
+// ============================================================
+// INIT & REALTIME SUBSCRIPTIONS
+// ============================================================
+let coreSubsStarted = false;
 
-/* ===== НАСТРОЙКИ И ПРОФИЛЬ ===== */
-function openSettingsModal() {
-  if (!state.currentUser) return;
-  $("settingsStatusInput").value = state.currentUser.status || "";
-  state.selectedColor = state.currentUser.color || COLORS[0];
-  renderColorPickers();
-  $("settingsModal").classList.remove("hidden");
-}
+function enterApp() {
+  $("authScreen").classList.add("hidden");
+  $("appShell").classList.remove("hidden");
+  $("bottomNav").classList.remove("hidden");
+  renderUserUI();
+  switchTab("feed");
 
-$("settingsForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.currentUser) return;
-  await updateDoc(doc(db, "users", state.currentUser.id), {
-    status: $("settingsStatusInput").value.trim(),
-    color: state.selectedColor,
-    offline: false,
-    lastSeen: serverTimestamp(),
-  });
-  $("settingsModal").classList.add("hidden");
-  showToast("Настройки сохранены", "success");
-});
-
-function renderStatusPresets() {
-  const wrap = $("statusPresets");
-  wrap.innerHTML = "";
-  STATUS_PRESETS.forEach((st) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip";
-    b.textContent = st;
-    b.onclick = async () => {
-      if (!state.currentUser) return;
-      await updateDoc(doc(db, "users", state.currentUser.id), {
-        status: st,
-        offline: false,
-        lastSeen: serverTimestamp(),
-      });
-      showToast("Статус обновлён", "success");
-    };
-    wrap.appendChild(b);
-  });
-}
-
-$("statusForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.currentUser) return;
-  const status = $("statusInput").value.trim();
-  if (!status) return;
-  await updateDoc(doc(db, "users", state.currentUser.id), {
-    status,
-    offline: false,
-    lastSeen: serverTimestamp(),
-  });
-  $("statusInput").value = "";
-  showToast("Статус сохранён", "success");
-});
-
-/* Смена аватарки прямо в Профиле */
-async function handleProfileAvatarChange(file) {
-  if (!file || !state.currentUser) return;
-  setLoading(true);
-  try {
-    const avatarDataUrl = await compressImageFile(file, 256, 0.82);
-    await updateDoc(doc(db, "users", state.currentUser.id), {
-      avatar: avatarDataUrl,
-      offline: false,
-      lastSeen: serverTimestamp(),
-    });
-    state.currentUser = { ...state.currentUser, avatar: avatarDataUrl };
-    syncAuthUI();
-    renderPosts();
-    renderFriends();
-    renderChatRooms();
-    renderRoomMessages();
-    showToast("Аватарка обновлена", "success");
-  } catch (err) {
-    console.error(err);
-    showToast("Не удалось обновить аватарку", "error");
-  } finally {
-    setLoading(false);
-    $("profileAvatarFile").value = "";
-  }
-}
-
-$("profileAvatarBtn").addEventListener("click", () => $("profileAvatarFile").click());
-$("profileAvatar").addEventListener("click", () => $("profileAvatarFile").click());
-$("profileAvatarFile").addEventListener("change", (e) => handleProfileAvatarChange(e.target.files?.[0]));
-
-/* ===== ЛЕНТА И РЕПОСТЫ ===== */
-function clearPostDraftImage() {
-  state.postImageDataUrl = "";
-  $("postImageFile").value = "";
-  $("postImagePreview").src = "";
-  $("postImagePreviewWrap").classList.add("hidden");
-}
-
-$("postImagePickBtn").addEventListener("click", () => $("postImageFile").click());
-$("postImageRemoveBtn").addEventListener("click", clearPostDraftImage);
-
-$("postImageFile").addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  setLoading(true);
-  try {
-    state.postImageDataUrl = await compressImageFile(file, 800, 0.82);
-    $("postImagePreview").src = state.postImageDataUrl;
-    $("postImagePreviewWrap").classList.remove("hidden");
-  } finally {
-    setLoading(false);
-  }
-});
-
-$("createPostForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.currentUser) return;
-  const text = $("postText").value.trim();
-  const imageUrl = state.postImageDataUrl || "";
-  if (!text && !imageUrl) return;
-
-  await addDoc(collection(db, "posts"), {
-    authorId: state.currentUser.id,
-    text,
-    imageUrl,
-    likes: [],
-    comments: [],
-    createdAt: serverTimestamp(),
-  });
-  touchPresence(false);
-  $("postText").value = "";
-  clearPostDraftImage();
-  showToast("Пост опубликован", "success");
-});
-
-function renderPosts() {
-  const list = $("postsList");
-  if (!state.posts.length) {
-    list.innerHTML = `<div class="empty-state">Пока нет постов. Напишите первый!</div>`;
-    return;
-  }
-
-  list.innerHTML = state.posts.map((post) => {
-    const author = getUserById(post.authorId) || { nickname: "Участник", color: "#3390ec" };
-    const handle = `@${(author.nickname || "user").toLowerCase().replace(/\s+/g, "_")}`;
-    const liked = state.currentUser && (post.likes || []).includes(state.currentUser.id);
-    const canDelete = state.currentUser && (post.authorId === state.currentUser.id || isDeveloper(state.currentUser));
-    const allComments = post.comments || [];
-    const isExpanded = Boolean(state.expandedComments[post.id]);
-    const visibleComments = isExpanded ? allComments : allComments.slice(-2);
-
-    const repostHtml = post.repostFrom
-      ? `<div class="repost-box">↗️ Репост из <strong>${escapeHtml(post.repostFrom.sourceName || "канала")}</strong>: ${escapeHtml(post.repostFrom.text || "")}</div>`
-      : "";
-
-    const commentsHtml = visibleComments.map((c) => {
-      const cAuthor = getUserById(c.authorId) || { nickname: "Участник" };
-      return `<div class="comment-item"><strong>${escapeHtml(cAuthor.nickname)}</strong>${isDeveloper(cAuthor) ? ' <span class="dev-badge">👑</span>' : ''}: ${escapeHtml(c.text)}</div>`;
-    }).join("");
-
-    const toggleLabel = allComments.length > 2
-      ? (isExpanded ? "Свернуть комментарии" : `Показать все комментарии (${allComments.length})`)
-      : "";
-
-    return `
-      <article class="post-card" data-post-id="${escapeAttr(post.id)}">
-        <div class="post-header">
-          <div class="post-author">
-            ${renderAvatarHTML(author, "avatar-md")}
-            <div class="post-author-meta">
-              <div class="post-author-name-row">
-                <span class="post-author-name">${escapeHtml(author.nickname)}</span>
-                <span class="post-author-handle">${escapeHtml(handle)}</span>
-                ${isDeveloper(author) ? '<span class="dev-badge">👑 Разработчик</span>' : ""}
-              </div>
-              <div class="post-author-sub">${formatTime(post.createdAt)}</div>
-            </div>
-          </div>
-        </div>
-        ${repostHtml}
-        ${renderMediaHTML(post.imageUrl)}
-        <div class="post-actions">
-          <button type="button" class="action-btn ${liked ? "liked" : ""}" data-post-like="${escapeAttr(post.id)}">❤️ ${(post.likes || []).length}</button>
-          <button type="button" class="action-btn" data-post-comment-toggle="${escapeAttr(post.id)}">💬 ${allComments.length}</button>
-          <button type="button" class="action-btn" data-post-repost="${escapeAttr(post.id)}">↗️ Репост</button>
-          ${canDelete ? `<button type="button" class="action-btn delete-btn" data-post-delete="${escapeAttr(post.id)}">Удалить</button>` : ""}
-        </div>
-        ${post.text ? `<div class="post-caption"><span class="post-caption-author">${escapeHtml(author.nickname)}</span>${escapeHtml(post.text)}</div>` : ""}
-        <div class="comments-section">
-          ${toggleLabel ? `<div class="comments-toggle-row"><button type="button" class="comments-toggle-btn" data-post-comments-expand="${escapeAttr(post.id)}">${escapeHtml(toggleLabel)}</button></div>` : ""}
-          ${commentsHtml ? `<div class="comments-list">${commentsHtml}</div>` : ""}
-          <form class="comment-form ${isExpanded ? "" : "hidden"}" data-post-comment-form="${escapeAttr(post.id)}">
-            <input type="text" placeholder="Комментарий..." required />
-            <button type="submit" class="comment-send-btn" title="Отправить" aria-label="Отправить">➤</button>
-          </form>
-        </div>
-      </article>
-    `;
-  }).join("");
-}
-
-$("postsList").addEventListener("click", async (e) => {
-  if (!state.currentUser) return;
-  const likeId = e.target.closest("[data-post-like]")?.dataset.postLike;
-  const commentToggleId = e.target.closest("[data-post-comment-toggle]")?.dataset.postCommentToggle;
-  const expandId = e.target.closest("[data-post-comments-expand]")?.dataset.postCommentsExpand;
-  const repostId = e.target.closest("[data-post-repost]")?.dataset.postRepost;
-  const delId = e.target.closest("[data-post-delete]")?.dataset.postDelete;
-
-  if (likeId) {
-    const post = state.posts.find((p) => p.id === likeId);
-    if (!post) return;
-    const has = (post.likes || []).includes(state.currentUser.id);
-    await updateDoc(doc(db, "posts", likeId), {
-      likes: has ? arrayRemove(state.currentUser.id) : arrayUnion(state.currentUser.id),
-    });
-  } else if (commentToggleId) {
-    state.expandedComments[commentToggleId] = !state.expandedComments[commentToggleId];
-    renderPosts();
-    const form = $("postsList").querySelector(`[data-post-comment-form="${commentToggleId}"]`);
-    if (form && !form.classList.contains("hidden")) {
-      form.querySelector("input")?.focus();
-    }
-  } else if (expandId) {
-    state.expandedComments[expandId] = !state.expandedComments[expandId];
-    renderPosts();
-  } else if (repostId) {
-    openRepostModal(repostId, "post");
-  } else if (delId) {
-    await deleteDoc(doc(db, "posts", delId));
-    showToast("Пост удалён");
-  }
-});
-
-$("postsList").addEventListener("submit", async (e) => {
-  const form = e.target.closest("[data-post-comment-form]");
-  if (!form || !state.currentUser) return;
-  e.preventDefault();
-  const input = form.querySelector("input");
-  const text = input.value.trim();
-  if (!text) return;
-  const post = state.posts.find((p) => p.id === form.dataset.postCommentForm);
-  if (!post) return;
-
-  await updateDoc(doc(db, "posts", post.id), {
-    comments: [...(post.comments || []), { authorId: state.currentUser.id, text, createdAt: Date.now() }],
-  });
-  touchPresence(false);
-  input.value = "";
-});
-
-function openRepostModal(itemId, sourceKind) {
-  state.repostPostId = { itemId, sourceKind };
-  let sourceObj = null;
-  if (sourceKind === "post") {
-    sourceObj = state.posts.find((p) => p.id === itemId);
-  } else if (sourceKind === "channel_msg") {
-    sourceObj = state.roomMessages.find((m) => m.id === itemId);
-  }
-  if (!sourceObj) return;
-
-  $("repostPreview").innerHTML = `<strong>${escapeHtml(sourceObj.text || "Медиа-пост")}</strong>`;
-
-  const myGroups = state.groups.filter((g) => (g.members || []).includes(state.currentUser.id) || isDeveloper(state.currentUser));
-  const myOwnedChannels = state.channels.filter((c) => c.creatorId === state.currentUser.id || isDeveloper(state.currentUser));
-
-  const targets = [
-    { label: "📰 В общую ленту", type: "feed", id: "feed" },
-    ...myGroups.map((g) => ({ label: `👥 Группа: ${g.name}`, type: "group", id: g.id })),
-    ...myOwnedChannels.map((c) => ({ label: `📢 Мой канал: ${c.name}`, type: "channel", id: c.id })),
-  ];
-
-  $("repostTargets").innerHTML = targets.map((t, i) => `
-    <button type="button" class="btn btn-secondary btn-block" data-repost-target="${i}">${escapeHtml(t.label)}</button>
-  `).join("");
-
-  $("repostTargets").querySelectorAll("[data-repost-target]").forEach((btn) => {
-    btn.onclick = async () => {
-      const target = targets[Number(btn.dataset.repostTarget)];
-      const sourceChannel = state.activeRoom.type === "channel" ? state.channels.find((c) => c.id === state.activeRoom.id) : null;
-      const sourceName = sourceChannel ? sourceChannel.name : "Лента";
-
-      if (target.type === "feed") {
-        await addDoc(collection(db, "posts"), {
-          authorId: state.currentUser.id,
-          text: sourceObj.text || "",
-          imageUrl: sourceObj.imageUrl || sourceObj.mediaUrl || "",
-          likes: [],
-          comments: [],
-          repostFrom: { sourceName, text: sourceObj.text || "" },
-          createdAt: serverTimestamp(),
-        });
-      } else if (target.type === "group") {
-        await addDoc(collection(db, "groups", target.id, "messages"), {
-          senderId: state.currentUser.id,
-          text: `↗️ Репост из ${sourceName}: ${sourceObj.text || ""}`,
-          mediaUrl: sourceObj.imageUrl || sourceObj.mediaUrl || "",
-          createdAt: serverTimestamp(),
-        });
-      } else if (target.type === "channel") {
-        await addDoc(collection(db, "channels", target.id, "messages"), {
-          senderId: state.currentUser.id,
-          text: sourceObj.text || "",
-          mediaUrl: sourceObj.imageUrl || sourceObj.mediaUrl || "",
-          repostFrom: sourceName,
-          likes: [],
-          comments: [],
-          createdAt: serverTimestamp(),
-        });
+  if (!coreSubsStarted) {
+    coreSubsStarted = true;
+    subscribeCoreData();
+    setInterval(() => {
+      if (state.currentUser) {
+        updateDoc(doc(db, "users", state.currentUser.id), { lastSeen: serverTimestamp() }).catch(() => {});
       }
-
-      $("repostModal").classList.add("hidden");
-      showToast("Переслано!", "success");
-    };
-  });
-
-  $("repostModal").classList.remove("hidden");
+    }, 60 * 1000);
+  }
 }
 
-/* ===== ГРУППЫ ===== */
-function buildChecklist(containerId, selectedIds = []) {
-  const box = $(containerId);
-  box.innerHTML = state.users
-    .filter((u) => u.id !== state.currentUser?.id)
-    .map((u) => `
-      <label class="checklist-item">
-        <span style="display:flex;align-items:center;gap:8px;">
-          ${renderAvatarHTML(u, "avatar-sm")}
-          <span>${escapeHtml(u.nickname)}</span>
-        </span>
-        <input type="checkbox" value="${escapeAttr(u.id)}" ${selectedIds.includes(u.id) ? "checked" : ""} />
-      </label>
-    `).join("") || `<div class="empty-state">Других пользователей пока нет</div>`;
-}
-
-function openCreateGroupModal() {
-  state.groupAvatarDataUrl = "";
-  $("groupNameInput").value = "";
-  $("groupAvatarFile").value = "";
-  $("groupAvatarPreview").classList.add("hidden");
-  buildChecklist("groupMembersChecklist");
-  $("createGroupModal").classList.remove("hidden");
-}
-
-$("groupAvatarFile").addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  state.groupAvatarDataUrl = await compressImageFile(file, 256, 0.82);
-  $("groupAvatarPreview").src = state.groupAvatarDataUrl;
-  $("groupAvatarPreview").classList.remove("hidden");
-});
-
-$("createGroupForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.currentUser) return;
-  const name = $("groupNameInput").value.trim();
-  if (!name) return;
-
-  const checked = Array.from($("groupMembersChecklist").querySelectorAll("input:checked")).map((i) => i.value);
-  const members = Array.from(new Set([state.currentUser.id, ...checked]));
-
-  const docRef = await addDoc(collection(db, "groups"), {
-    name,
-    avatar: state.groupAvatarDataUrl || "",
-    creatorId: state.currentUser.id,
-    members,
-    createdAt: serverTimestamp(),
-  });
-
-  $("createGroupModal").classList.add("hidden");
-  state.activeFilter = "groups";
-  state.activeRoom = { type: "group", id: docRef.id };
-  state.hasSelectedRoom = true;
-  switchTab("chats");
-  setMobileChatOpen(true);
-  showToast("Группа создана", "success");
-});
-
-function openManageGroupModal(group) {
-  if (!group || !state.currentUser) return;
-  const canManage = group.creatorId === state.currentUser.id || isDeveloper(state.currentUser);
-  $("manageGroupTitle").textContent = `👥 ${group.name}`;
-
-  const memberRows = (group.members || []).map((uid) => {
-    const u = getUserById(uid) || { id: uid, nickname: uid };
-    const isCreator = uid === group.creatorId;
-    return `
-      <div class="checklist-item">
-        <span style="display:flex;align-items:center;gap:8px;">
-          ${renderAvatarHTML(u, "avatar-sm")}
-          <span>${escapeHtml(u.nickname)} ${isCreator ? "· создатель" : ""}</span>
-        </span>
-        ${canManage && !isCreator ? `<button type="button" class="btn btn-danger-outline btn-sm" data-kick-uid="${escapeAttr(uid)}">Исключить</button>` : ""}
-      </div>
-    `;
-  }).join("");
-
-  const nonMembers = state.users.filter((u) => !(group.members || []).includes(u.id));
-  const addOptions = nonMembers.map((u) => `
-    <div class="checklist-item">
-      <span>${escapeHtml(u.nickname)}</span>
-      <button type="button" class="btn btn-secondary btn-sm" data-add-uid="${escapeAttr(u.id)}">Добавить</button>
-    </div>
-  `).join("");
-
-  $("manageGroupBody").innerHTML = `
-    <div class="form-group">
-      <label>Участники (${(group.members || []).length})</label>
-      <div class="checklist-box">${memberRows}</div>
-    </div>
-    ${canManage && nonMembers.length ? `
-      <div class="form-group">
-        <label>Добавить участника</label>
-        <div class="checklist-box">${addOptions}</div>
-      </div>
-    ` : ""}
-    <div class="modal-footer">
-      ${canManage
-        ? `<button type="button" id="deleteGroupBtn" class="btn btn-danger-outline">Удалить группу</button>`
-        : `<button type="button" id="leaveGroupBtn" class="btn btn-danger-outline">Выйти из группы</button>`}
-    </div>
-  `;
-
-  $("manageGroupBody").querySelectorAll("[data-kick-uid]").forEach((btn) => {
-    btn.onclick = async () => {
-      await updateDoc(doc(db, "groups", group.id), { members: arrayRemove(btn.dataset.kickUid) });
-      showToast("Участник исключён");
-    };
-  });
-
-  $("manageGroupBody").querySelectorAll("[data-add-uid]").forEach((btn) => {
-    btn.onclick = async () => {
-      await updateDoc(doc(db, "groups", group.id), { members: arrayUnion(btn.dataset.addUid) });
-      showToast("Участник добавлен", "success");
-    };
-  });
-
-  $("deleteGroupBtn")?.addEventListener("click", async () => {
-    await deleteDoc(doc(db, "groups", group.id));
-    $("manageGroupModal").classList.add("hidden");
-    state.hasSelectedRoom = false;
-    setMobileChatOpen(false);
-    $("chatEmptyPlaceholder").classList.remove("hidden");
-    $("chatActiveView").classList.add("hidden");
-    renderChatRooms();
-    showToast("Группа удалена");
-  });
-
-  $("leaveGroupBtn")?.addEventListener("click", async () => {
-    await updateDoc(doc(db, "groups", group.id), { members: arrayRemove(state.currentUser.id) });
-    $("manageGroupModal").classList.add("hidden");
-    state.hasSelectedRoom = false;
-    setMobileChatOpen(false);
-    $("chatEmptyPlaceholder").classList.remove("hidden");
-    $("chatActiveView").classList.add("hidden");
-    renderChatRooms();
-    showToast("Вы вышли из группы");
-  });
-
-  $("manageGroupModal").classList.remove("hidden");
-}
-
-/* ===== КАНАЛЫ ===== */
-function openCreateChannelModal() {
-  state.channelAvatarDataUrl = "";
-  $("channelNameInput").value = "";
-  $("channelDescInput").value = "";
-  $("channelAvatarFile").value = "";
-  $("channelAvatarPreview").classList.add("hidden");
-  buildChecklist("channelSubsChecklist");
-  $("createChannelModal").classList.remove("hidden");
-}
-
-$("channelAvatarFile").addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  state.channelAvatarDataUrl = await compressImageFile(file, 256, 0.82);
-  $("channelAvatarPreview").src = state.channelAvatarDataUrl;
-  $("channelAvatarPreview").classList.remove("hidden");
-});
-
-$("createChannelForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!state.currentUser) return;
-  const name = $("channelNameInput").value.trim();
-  if (!name) return;
-
-  const isPublic = document.querySelector('input[name="channelType"]:checked')?.value === "public";
-  const checked = Array.from($("channelSubsChecklist").querySelectorAll("input:checked")).map((i) => i.value);
-  const subscribers = Array.from(new Set([state.currentUser.id, ...checked]));
-
-  const docRef = await addDoc(collection(db, "channels"), {
-    name,
-    description: $("channelDescInput").value.trim(),
-    avatar: state.channelAvatarDataUrl || "",
-    creatorId: state.currentUser.id,
-    isPublic,
-    subscribers,
-    createdAt: serverTimestamp(),
-  });
-
-  $("createChannelModal").classList.add("hidden");
-  state.activeFilter = "channels";
-  state.activeRoom = { type: "channel", id: docRef.id };
-  state.hasSelectedRoom = true;
-  switchTab("chats");
-  setMobileChatOpen(true);
-  showToast("Канал создан", "success");
-});
-
-function canPublishInChannel(channel) {
-  if (!channel || !state.currentUser) return false;
-  return channel.creatorId === state.currentUser.id || isDeveloper(state.currentUser);
-}
-
-/* ===== ЧАТЫ, ПОИСК, ФИЛЬТРЫ, ГС, КРУЖКИ, ЗВОНОК ===== */
-$("chatSearchInput").addEventListener("input", (e) => {
-  state.chatSearch = e.target.value.trim().toLowerCase();
-  renderChatRooms();
-});
-
-$("chatFilters").addEventListener("click", (e) => {
-  const chip = e.target.closest("[data-filter]");
-  if (!chip) return;
-  state.activeFilter = chip.dataset.filter;
-  document.querySelectorAll("#chatFilters .chip").forEach((c) => c.classList.toggle("active", c === chip));
-  renderChatRooms();
-});
-
-$("chatInput").addEventListener("input", syncComposerButtons);
-
-$("chatBackBtn").addEventListener("click", () => {
-  state.hasSelectedRoom = false;
-  setMobileChatOpen(false);
-  $("chatEmptyPlaceholder").classList.remove("hidden");
-  $("chatActiveView").classList.add("hidden");
-  renderChatRooms();
-});
-
-$("chatAttachBtn").addEventListener("click", () => $("chatPhotoFile").click());
-
-$("chatPhotoFile").addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  setLoading(true);
-  try {
-    const compressedUrl = await compressImageFile(file, 600, 0.8);
-    await sendChatMessage({ mediaUrl: compressedUrl });
-    showToast("Фото отправлено", "success");
-  } finally {
-    setLoading(false);
-    e.target.value = "";
-  }
-});
-
-$("chatVoiceBtn").addEventListener("click", async () => {
-  if (state.voiceRecorder && state.voiceRecorder.state === "recording") {
-    state.voiceRecorder.stop();
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    state.voiceChunks = [];
-    const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-    state.voiceRecorder = recorder;
-    $("chatVoiceBtn").classList.add("recording");
-
-    recorder.ondataavailable = (ev) => ev.data.size && state.voiceChunks.push(ev.data);
-    recorder.onstop = async () => {
-      clearTimeout(state.voiceTimer);
-      $("chatVoiceBtn").classList.remove("recording");
-      stream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(state.voiceChunks, { type: "audio/webm" });
-      if (blob.size > 0) {
-        const audioUrl = await blobToDataUrl(blob);
-        await sendChatMessage({ audioUrl });
-      }
-    };
-
-    recorder.start();
-    state.voiceTimer = setTimeout(() => recorder.state === "recording" && recorder.stop(), 15000);
-    showToast("Запись ГС (до 15 сек) — нажмите ещё раз для отправки");
-  } catch {
-    showToast("Нет доступа к микрофону", "error");
-  }
-});
-
-$("chatCircleBtn").addEventListener("click", async () => {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user", width: 200, height: 200 },
-      audio: true,
-    });
-    state.circleStream = stream;
-    state.circleChunks = [];
-
-    const preview = $("circleRecordPreview");
-    preview.srcObject = stream;
-    preview.classList.remove("hidden");
-    $("callModalTitle").textContent = "⭕ Запись видеокружка (до 6 сек)";
-    $("callModalStatus").textContent = "Идёт запись...";
-    $("callModal").classList.remove("hidden");
-
-    const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
-    state.circleRecorder = recorder;
-    recorder.ondataavailable = (ev) => ev.data.size && state.circleChunks.push(ev.data);
-    recorder.onstop = async () => {
-      clearTimeout(state.circleTimer);
-      stream.getTracks().forEach((t) => t.stop());
-      preview.srcObject = null;
-      preview.classList.add("hidden");
-      $("callModal").classList.add("hidden");
-      const blob = new Blob(state.circleChunks, { type: "video/webm" });
-      if (blob.size > 0) {
-        const circleUrl = await blobToDataUrl(blob);
-        await sendChatMessage({ circleUrl });
-      }
-    };
-
-    recorder.start();
-    state.circleTimer = setTimeout(() => recorder.state === "recording" && recorder.stop(), 6000);
-  } catch {
-    showToast("Нет доступа к камере", "error");
-  }
-});
-
-$("chatCallBtn").addEventListener("click", async () => {
-  $("circleRecordPreview").classList.add("hidden");
-  $("callModalTitle").textContent = `📞 ${$("activeChatTitle").textContent}`;
-  $("callModalStatus").textContent = "Инициализация WebRTC аудиовызова...";
-  $("callModal").classList.remove("hidden");
-
-  try {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-    state.callPc = pc;
-    const localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-    await pc.createOffer();
-    $("callModalStatus").textContent = "Линия готова (ожидание собеседника)";
-  } catch {
-    $("callModalStatus").textContent = "Уведомление о вызове отправлено в чат";
-    await sendChatMessage({ text: "📞 Пропущенный / исходящий аудиозвонок" });
-  }
-});
-
-$("callHangupBtn").addEventListener("click", () => {
-  if (state.circleRecorder?.state === "recording") state.circleRecorder.stop();
-  state.circleStream?.getTracks().forEach((t) => t.stop());
-  state.callPc?.close();
-  state.callPc = null;
-  $("callModal").classList.add("hidden");
-});
-
-function getDmId(uidA, uidB) {
-  return [uidA, uidB].sort().join("__");
-}
-
-function renderChatRooms() {
-  if (!state.currentUser) return;
-  let rooms = [];
-
-  if (state.activeFilter === "all" || state.activeFilter === "global") {
-    rooms.push({ type: "global", id: "global", name: "Общий чат", fallbackSub: "Все участники", entity: { nickname: "Общий чат", color: "#3390ec" } });
-  }
-
-  if (state.activeFilter === "all" || state.activeFilter === "dm") {
-    state.users
-      .filter((u) => u.id !== state.currentUser.id)
-      .forEach((u) => {
-        rooms.push({ type: "dm", id: getDmId(state.currentUser.id, u.id), name: u.nickname, fallbackSub: getOnlineStatusText(u), entity: u });
-      });
-  }
-
-  if (state.activeFilter === "all" || state.activeFilter === "groups") {
-    state.groups
-      .filter((g) => (g.members || []).includes(state.currentUser.id) || isDeveloper(state.currentUser))
-      .forEach((g) => {
-        rooms.push({ type: "group", id: g.id, name: g.name, fallbackSub: `Группа · ${(g.members || []).length} уч.`, entity: { name: g.name, avatar: g.avatar, color: "#7c3aed" } });
-      });
-  }
-
-  if (state.activeFilter === "all" || state.activeFilter === "channels") {
-    state.channels
-      .filter((c) => c.isPublic || (c.subscribers || []).includes(state.currentUser.id) || c.creatorId === state.currentUser.id || isDeveloper(state.currentUser))
-      .forEach((c) => {
-        const subCount = (c.subscribers || []).length;
-        rooms.push({ type: "channel", id: c.id, name: c.name, fallbackSub: `${c.isPublic ? "Публичный" : "Частный"} · ${subCount} подп.`, entity: { name: c.name, avatar: c.avatar, color: "#ec4899" } });
-      });
-  }
-
-  if (state.chatSearch) {
-    rooms = rooms.filter((r) => r.name.toLowerCase().includes(state.chatSearch));
-  }
-
-  $("chatRoomsList").innerHTML = rooms.map((r) => {
-    const key = `${r.type}:${r.id}`;
-    const preview = state.lastRoomPreviews[key];
-    const active = state.hasSelectedRoom && state.activeRoom.type === r.type && state.activeRoom.id === r.id;
-    return `
-      <button type="button" class="room-item ${active ? "active" : ""}" data-room-type="${r.type}" data-room-id="${escapeAttr(r.id)}">
-        ${renderAvatarHTML(r.entity, "avatar-md")}
-        <div class="room-meta">
-          <div class="room-top-row">
-            <span class="room-name">${escapeHtml(r.name)}</span>
-            <span class="room-time">${escapeHtml(preview?.time || "")}</span>
-          </div>
-          <div class="room-sub">${escapeHtml(preview?.text || r.fallbackSub)}</div>
-        </div>
-      </button>
-    `;
-  }).join("") || `<div class="empty-state">Чаты не найдены</div>`;
-
-  $("chatRoomsList").querySelectorAll(".room-item").forEach((btn) => {
-    btn.onclick = () => {
-      state.activeRoom = { type: btn.dataset.roomType, id: btn.dataset.roomId };
-      state.hasSelectedRoom = true;
-      renderChatRooms();
-      subscribeActiveRoom();
-      setMobileChatOpen(true);
-    };
-  });
-}
-
-function getRoomCollectionRef() {
-  const { type, id } = state.activeRoom;
-  if (type === "global") return collection(db, "global_messages");
-  if (type === "dm") return collection(db, "dms", id, "messages");
-  if (type === "group") return collection(db, "groups", id, "messages");
-  if (type === "channel") return collection(db, "channels", id, "messages");
-  return collection(db, "global_messages");
-}
-
-function subscribeActiveRoom() {
-  if (state.roomUnsub) {
-    state.roomUnsub();
-    state.roomUnsub = null;
-  }
-
-  $("chatEmptyPlaceholder").classList.toggle("hidden", state.hasSelectedRoom);
-  $("chatActiveView").classList.toggle("hidden", !state.hasSelectedRoom);
-  if (!state.hasSelectedRoom) return;
-
-  const { type, id } = state.activeRoom;
-  const titleEl = $("activeChatTitle");
-  const subEl = $("activeChatSub");
-  const metaEl = $("activeChatHeaderMeta");
-  const avatarEl = $("activeChatAvatar");
-  const actionsEl = $("activeChatActions");
-  metaEl.classList.remove("clickable-title");
-  subEl.classList.remove("is-online");
-  metaEl.onclick = null;
-  actionsEl.innerHTML = "";
-
-  let showComposer = true;
-  let channel = null;
-
-  if (type === "global") {
-    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ nickname: "О", color: "#3390ec" }, "avatar-md")}</div>`;
-    titleEl.textContent = "Общий чат";
-    subEl.textContent = `${state.users.length} участников`;
-  } else if (type === "dm") {
-    const peerId = id.split("__").find((x) => x !== state.currentUser?.id);
-    const peer = getUserById(peerId);
-    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML(peer || { nickname: "?", color: "#3390ec" }, "avatar-md")}</div>`;
-    titleEl.textContent = peer ? peer.nickname : "Личный чат";
-    subEl.textContent = peer ? getOnlineStatusText(peer) : "Не в сети";
-    subEl.classList.toggle("is-online", Boolean(peer && isUserOnline(peer)));
-  } else if (type === "group") {
-    const group = state.groups.find((g) => g.id === id);
-    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ name: group?.name || "Г", avatar: group?.avatar, color: "#7c3aed" }, "avatar-md")}</div>`;
-    titleEl.textContent = group?.name || "Группа";
-    subEl.textContent = `${(group?.members || []).length} участников`;
-    metaEl.classList.add("clickable-title");
-    metaEl.onclick = () => group && openManageGroupModal(group);
-    actionsEl.innerHTML = group ? `<button type="button" class="btn btn-secondary btn-sm" id="manageGroupBtn">Инфо</button>` : "";
-    $("manageGroupBtn")?.addEventListener("click", () => openManageGroupModal(group));
-  } else if (type === "channel") {
-    channel = state.channels.find((c) => c.id === id);
-    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ name: channel?.name || "К", avatar: channel?.avatar, color: "#ec4899" }, "avatar-md")}</div>`;
-    titleEl.textContent = channel?.name || "Канал";
-    subEl.textContent = `${(channel?.subscribers || []).length} подписчиков`;
-    const isCreator = canPublishInChannel(channel);
-    const isSub = state.currentUser && (channel?.subscribers || []).includes(state.currentUser.id);
-    showComposer = isCreator;
-    $("channelSubscriberBar").classList.toggle("hidden", isCreator);
-    if (!isCreator && channel) {
-      $("channelSubscribeBtn").textContent = isSub ? "Отписаться" : "Подписаться";
-      $("channelSubscribeBtn").onclick = async () => {
-        const ref = doc(db, "channels", channel.id);
-        await updateDoc(ref, {
-          subscribers: isSub ? arrayRemove(state.currentUser.id) : arrayUnion(state.currentUser.id),
-        });
-        showToast(isSub ? "Вы отписались" : "Вы подписались", "success");
-      };
-    }
-  }
-
-  if (type !== "channel") {
-    $("channelSubscriberBar").classList.add("hidden");
-  }
-  $("chatComposer").classList.toggle("hidden", !showComposer);
-  syncComposerButtons();
-
-  const q = query(getRoomCollectionRef(), orderBy("createdAt", "asc"));
-  state.roomUnsub = onSnapshot(q, (snap) => {
-    state.roomMessages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const last = state.roomMessages[state.roomMessages.length - 1];
-    state.lastRoomPreviews[`${type}:${id}`] = {
-      text: formatMessagePreview(last),
-      time: last ? formatTime(last.createdAt) : "",
-    };
-    renderChatRooms();
-    renderRoomMessages();
-  });
-}
-
-function renderRoomMessages() {
-  const box = $("chatMessages");
-  const { type, id } = state.activeRoom;
-
-  if (!state.roomMessages.length) {
-    box.innerHTML = `<div class="empty-state">Сообщений пока нет</div>`;
-    return;
-  }
-
-  if (type === "channel") {
-    const channel = state.channels.find((c) => c.id === id);
-    box.innerHTML = state.roomMessages.map((m) => {
-      const sender = getUserById(m.senderId) || { nickname: "Канал", color: "#ec4899" };
-      const liked = state.currentUser && (m.likes || []).includes(state.currentUser.id);
-      const commentsHtml = (m.comments || []).map((c) => {
-        const cu = getUserById(c.authorId) || { nickname: "Участник" };
-        return `<div class="comment-item"><strong>${escapeHtml(cu.nickname)}</strong>: ${escapeHtml(c.text)}</div>`;
-      }).join("");
-
-      return `
-        <article class="channel-post-card">
-          <div class="chat-sender-row">
-            ${renderAvatarHTML(sender, "avatar-sm")}
-            <span>${escapeHtml(sender.nickname)}</span>
-            ${isDeveloper(sender) ? '<span class="dev-badge">👑 Разработчик</span>' : ""}
-            <span class="chat-time">${formatTime(m.createdAt)}</span>
-          </div>
-          ${m.repostFrom ? `<div class="repost-box">↗️ Репост из ${escapeHtml(m.repostFrom)}</div>` : ""}
-          ${m.text ? `<div class="post-text">${escapeHtml(m.text)}</div>` : ""}
-          ${renderMediaHTML(m.mediaUrl)}
-          ${m.audioUrl ? `<audio class="chat-audio" src="${escapeAttr(m.audioUrl)}" controls></audio>` : ""}
-          ${m.circleUrl ? `<video class="chat-circle-video" src="${escapeAttr(m.circleUrl)}" autoplay loop muted playsinline></video>` : ""}
-          <div class="post-actions">
-            <button type="button" class="action-btn ${liked ? "liked" : ""}" data-ch-like="${escapeAttr(m.id)}">❤️ ${(m.likes || []).length}</button>
-            <button type="button" class="action-btn" data-ch-repost="${escapeAttr(m.id)}">Переслать ↗️</button>
-          </div>
-          <div class="comments-section">
-            <div class="comments-list">${commentsHtml}</div>
-            <form class="comment-form" data-ch-comment="${escapeAttr(m.id)}">
-              <input type="text" placeholder="Комментарий к посту канала..." required />
-              <button type="submit" class="btn btn-secondary btn-sm">Отправить</button>
-            </form>
-          </div>
-        </article>
-      `;
-    }).join("");
-
-    box.querySelectorAll("[data-ch-like]").forEach((btn) => {
-      btn.onclick = async () => {
-        if (!state.currentUser || !channel) return;
-        const msg = state.roomMessages.find((x) => x.id === btn.dataset.chLike);
-        if (!msg) return;
-        const has = (msg.likes || []).includes(state.currentUser.id);
-        await updateDoc(doc(db, "channels", channel.id, "messages", msg.id), {
-          likes: has ? arrayRemove(state.currentUser.id) : arrayUnion(state.currentUser.id),
-        });
-      };
-    });
-
-    box.querySelectorAll("[data-ch-repost]").forEach((btn) => {
-      btn.onclick = () => openRepostModal(btn.dataset.chRepost, "channel_msg");
-    });
-
-    box.querySelectorAll("[data-ch-comment]").forEach((form) => {
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        if (!state.currentUser || !channel) return;
-        const input = form.querySelector("input");
-        const text = input.value.trim();
-        if (!text) return;
-        const msg = state.roomMessages.find((x) => x.id === form.dataset.chComment);
-        if (!msg) return;
-        await updateDoc(doc(db, "channels", channel.id, "messages", msg.id), {
-          comments: [...(msg.comments || []), { authorId: state.currentUser.id, text, createdAt: Date.now() }],
-        });
-        input.value = "";
-      };
-    });
-    return;
-  }
-
-  box.innerHTML = state.roomMessages.map((m) => {
-    const mine = m.senderId === state.currentUser?.id;
-    const sender = getUserById(m.senderId) || { nickname: "Участник", color: "#3390ec" };
-    return `
-      <div class="chat-msg ${mine ? "mine" : "other"}">
-        ${renderAvatarHTML(sender, "avatar-sm")}
-        <div class="chat-bubble">
-          <div class="chat-sender-row">
-            <span>${escapeHtml(sender.nickname)}</span>
-            ${isDeveloper(sender) ? '<span class="dev-badge">👑</span>' : ""}
-            <span class="chat-time">${formatTime(m.createdAt)}</span>
-          </div>
-          ${m.text ? `<div class="chat-text">${escapeHtml(m.text)}</div>` : ""}
-          ${m.mediaUrl ? `<img class="chat-media" src="${escapeAttr(m.mediaUrl)}" alt="Фото" loading="lazy" />` : ""}
-          ${m.audioUrl ? `<audio class="chat-audio" src="${escapeAttr(m.audioUrl)}" controls></audio>` : ""}
-          ${m.circleUrl ? `<video class="chat-circle-video" src="${escapeAttr(m.circleUrl)}" autoplay loop muted playsinline></video>` : ""}
-        </div>
-      </div>
-    `;
-  }).join("");
-  box.scrollTop = box.scrollHeight;
-}
-
-async function sendChatMessage({ text = "", mediaUrl = "", audioUrl = "", circleUrl = "" }) {
-  if (!state.currentUser) return;
-  if (!text && !mediaUrl && !audioUrl && !circleUrl) return;
-  await addDoc(getRoomCollectionRef(), {
-    senderId: state.currentUser.id,
-    text,
-    mediaUrl,
-    audioUrl,
-    circleUrl,
-    likes: [],
-    comments: [],
-    createdAt: serverTimestamp(),
-  });
-  touchPresence(false);
-}
-
-$("chatComposer").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = $("chatInput").value.trim();
-  if (!text) return;
-  $("chatInput").value = "";
-  syncComposerButtons();
-  await sendChatMessage({ text });
-});
-
-/* ===== ЛЮДИ ===== */
-function renderFriends() {
-  const others = state.users.filter((u) => u.id !== state.currentUser?.id);
-  $("usersCountPill").textContent = String(state.users.length);
-  $("friendsGrid").innerHTML = others.map((u) => `
-    <div class="friend-card">
-      <div class="friend-top">
-        ${renderAvatarHTML(u, "avatar-lg")}
-        <div class="sidebar-user-info">
-          <div class="sidebar-nickname">${escapeHtml(u.nickname)} ${isDeveloper(u) ? '<span class="dev-badge">👑</span>' : ""}</div>
-          ${renderOnlineStatusHTML(u)}
-          <div class="sidebar-status">${escapeHtml(u.status || "")}</div>
-        </div>
-      </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-dm-peer="${escapeAttr(u.id)}">Написать в ЛС</button>
-    </div>
-  `).join("") || `<div class="empty-state">Пока нет других участников</div>`;
-
-  $("friendsGrid").querySelectorAll("[data-dm-peer]").forEach((btn) => {
-    btn.onclick = () => {
-      state.activeFilter = "dm";
-      state.activeRoom = { type: "dm", id: getDmId(state.currentUser.id, btn.dataset.dmPeer) };
-      state.hasSelectedRoom = true;
-      switchTab("chats");
-      setMobileChatOpen(true);
-    };
-  });
-}
-
-/* ===== СИНХРОНИЗАЦИЯ UI ===== */
-function syncAuthUI() {
-  const loggedIn = Boolean(state.currentUser);
-  $("authScreen").classList.toggle("hidden", loggedIn);
-  $("appShell").classList.toggle("hidden", !loggedIn);
-  $("bottomNav").classList.toggle("hidden", !loggedIn);
-
-  if (!loggedIn) {
-    stopPresenceLoop();
-    return;
-  }
-
-  const u = state.currentUser;
-  $("sidebarUserCard").innerHTML = `
-    ${renderAvatarHTML(u, "avatar-md")}
-    <div class="sidebar-user-info">
-      <div class="sidebar-nickname">${escapeHtml(u.nickname)} ${isDeveloper(u) ? '<span class="dev-badge">👑</span>' : ""}</div>
-      <div class="sidebar-status">${escapeHtml(getOnlineStatusText(u))}</div>
-    </div>
-  `;
-  $("mobileUserMini").innerHTML = renderAvatarHTML(u, "avatar-sm");
-  $("postAuthorAvatar").outerHTML = `<div id="postAuthorAvatar">${renderAvatarHTML(u, "avatar-md")}</div>`;
-
-  const profAv = $("profileAvatar");
-  profAv.className = "avatar avatar-xxl profile-avatar-clickable";
-  profAv.style.background = u.color || "#3390ec";
-  if (u.avatar) {
-    profAv.innerHTML = `<img src="${escapeAttr(u.avatar)}" alt="${escapeAttr(u.nickname)}" />`;
-  } else {
-    profAv.textContent = (u.nickname || "?").trim().charAt(0).toUpperCase();
-  }
-
-  $("profileNickname").textContent = u.nickname;
-  $("profileDevBadge").classList.toggle("hidden", !isDeveloper(u));
-  $("profileOnlineRow").innerHTML = renderOnlineStatusHTML(u);
-  $("profileStatus").textContent = u.status || "";
-}
-
-function startListeners() {
+function subscribeCoreData() {
   onSnapshot(collection(db, "users"), (snap) => {
     state.users = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const savedId = localStorage.getItem(SESSION_KEY);
-    const prevId = state.currentUser?.id;
-    state.currentUser = state.users.find((u) => u.id === savedId) || null;
-    if (state.currentUser && state.currentUser.id !== prevId) {
-      startPresenceLoop();
+    state.usersMap = new Map(state.users.map((u) => [u.id, u]));
+    if (state.currentUser && state.usersMap.has(state.currentUser.id)) {
+      state.currentUser = state.usersMap.get(state.currentUser.id);
+      renderUserUI();
     }
-    syncAuthUI();
     renderFriends();
     renderChatRooms();
-    renderPosts();
-    if (state.hasSelectedRoom && state.activeRoom.type === "dm") {
-      subscribeActiveRoom();
-    }
+    if (state.activeChat) updateActiveChatHeader();
   });
 
   onSnapshot(query(collection(db, "posts"), orderBy("createdAt", "desc")), (snap) => {
@@ -1482,21 +364,1349 @@ function startListeners() {
     renderPosts();
   });
 
-  onSnapshot(query(collection(db, "groups"), orderBy("createdAt", "desc")), (snap) => {
+  onSnapshot(collection(db, "groups"), (snap) => {
     state.groups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderChatRooms();
-    if (state.hasSelectedRoom && state.activeRoom.type === "group") subscribeActiveRoom();
+    if (state.activeChat?.type === "group") updateActiveChatHeader();
   });
 
-  onSnapshot(query(collection(db, "channels"), orderBy("createdAt", "desc")), (snap) => {
+  onSnapshot(collection(db, "channels"), (snap) => {
     state.channels = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderChatRooms();
-    if (state.hasSelectedRoom && state.activeRoom.type === "channel") subscribeActiveRoom();
+    if (state.activeChat?.type === "channel") updateActiveChatHeader();
   });
 }
 
-renderColorPickers();
-renderStatusPresets();
-updateAuthPreview();
-syncComposerButtons();
-startListeners();
+function renderUserUI() {
+  const me = state.currentUser;
+  if (!me) return;
+
+  $("sidebarUserCard").innerHTML = `
+    ${avatarHtml(me, "avatar-sm")}
+    <div class="sidebar-user-info">
+      <div class="sidebar-nickname">${escapeHtml(me.nickname)}</div>
+      <div class="sidebar-status">${escapeHtml(me.status || "В сети")}</div>
+    </div>
+  `;
+  $("mobileUserMini").innerHTML = avatarHtml(me, "avatar-sm");
+  setAvatarElement($("postAuthorAvatar"), me);
+  setAvatarElement($("profileAvatar"), me);
+  $("profileNickname").textContent = me.nickname;
+  $("profileStatus").textContent = me.status || "";
+  $("statusInput").value = me.status || "";
+  $("profileDevBadge").classList.toggle("hidden", !me.isAdmin);
+  $("profileOnlineRow").className = "online-status-row is-online";
+  $("profileOnlineRow").innerHTML = `<span class="online-dot"></span><span>В сети</span>`;
+}
+
+// ============================================================
+// TABS
+// ============================================================
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".nav-item, .bottom-nav-item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tab}`);
+  });
+  if (tab !== "chats") {
+    document.body.classList.remove("mobile-chat-open");
+  }
+  closeAllDropdowns();
+}
+
+// ============================================================
+// FEED / POSTS
+// ============================================================
+function renderPosts() {
+  const list = $("postsList");
+  const me = state.currentUser;
+  if (!me) return;
+
+  if (!state.posts.length) {
+    list.innerHTML = `<div class="empty-state">Постов пока нет. Напишите первый!</div>`;
+    return;
+  }
+
+  list.innerHTML = state.posts
+    .map((p) => {
+      const author = state.usersMap.get(p.authorId) || { nickname: p.authorName || "Пользователь", avatarColor: p.authorColor || "#3b82f6" };
+      const likes = Array.isArray(p.likes) ? p.likes : [];
+      const liked = likes.includes(me.id);
+      const canDelete = p.authorId === me.id || me.isAdmin;
+      const comments = Array.isArray(p.comments) ? p.comments : [];
+
+      return `
+        <article class="post-card" data-post-id="${escapeHtml(p.id)}">
+          <div class="post-header">
+            <div class="post-author">
+              ${avatarHtml(author, "avatar-md")}
+              <div class="post-author-meta">
+                <div class="post-author-name-row">
+                  <span class="post-author-name">${escapeHtml(author.nickname || p.authorName)}</span>
+                  ${author.isAdmin ? `<span class="dev-badge">Разработчик</span>` : ""}
+                </div>
+                <div class="post-author-sub">${formatTime(p.createdAt)}</div>
+              </div>
+            </div>
+          </div>
+
+          ${p.imageUrl ? `<div class="post-media-wrap"><img src="${escapeHtml(p.imageUrl)}" alt="Фото поста" /></div>` : ""}
+
+          ${p.text ? `<div class="post-caption"><span class="post-caption-author">${escapeHtml(author.nickname || p.authorName)}</span>${escapeHtml(p.text)}</div>` : ""}
+
+          <div class="post-actions">
+            <button type="button" class="action-btn ${liked ? "liked" : ""}" data-post-like="${escapeHtml(p.id)}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="${liked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+              </svg>
+              <span>${likes.length}</span>
+            </button>
+            <button type="button" class="action-btn" data-post-repost="${escapeHtml(p.id)}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 2l4 4-4 4"></path>
+                <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
+                <path d="M7 22l-4-4 4-4"></path>
+                <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
+              </svg>
+              <span>Переслать</span>
+            </button>
+            ${
+              canDelete
+                ? `<button type="button" class="action-btn delete-btn" data-post-delete="${escapeHtml(p.id)}" title="Удалить пост">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                    </svg>
+                  </button>`
+                : ""
+            }
+          </div>
+
+          <div class="comments-section">
+            ${
+              comments.length
+                ? `<div class="comments-list">${comments
+                    .map(
+                      (c) =>
+                        `<div class="comment-item"><strong>${escapeHtml(c.authorName || "Пользователь")}:</strong> ${escapeHtml(c.text || "")}</div>`
+                    )
+                    .join("")}</div>`
+                : ""
+            }
+            <form class="comment-form" data-comment-post="${escapeHtml(p.id)}">
+              <input type="text" placeholder="Комментарий..." required />
+              <button type="submit" class="comment-send-btn" aria-label="Отправить комментарий">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="22" y1="2" x2="11" y2="13"></line>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                </svg>
+              </button>
+            </form>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll("[data-post-like]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.postLike;
+      const post = state.posts.find((x) => x.id === id);
+      if (!post) return;
+      const likes = Array.isArray(post.likes) ? post.likes : [];
+      await updateDoc(doc(db, "posts", id), {
+        likes: likes.includes(me.id) ? arrayRemove(me.id) : arrayUnion(me.id),
+      });
+    });
+  });
+
+  list.querySelectorAll("[data-post-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Удалить этот пост?")) return;
+      await deleteDoc(doc(db, "posts", btn.dataset.postDelete));
+      showToast("Пост удалён", "success");
+    });
+  });
+
+  list.querySelectorAll("[data-post-repost]").forEach((btn) => {
+    btn.addEventListener("click", () => openRepostModal(btn.dataset.postRepost));
+  });
+
+  list.querySelectorAll("[data-comment-post]").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = form.querySelector("input");
+      const text = input.value.trim();
+      if (!text) return;
+      await updateDoc(doc(db, "posts", form.dataset.commentPost), {
+        comments: arrayUnion({
+          authorId: me.id,
+          authorName: me.nickname,
+          text,
+          createdAt: Date.now(),
+        }),
+      });
+      input.value = "";
+    });
+  });
+}
+
+async function handleCreatePost(e) {
+  e.preventDefault();
+  const me = state.currentUser;
+  const text = $("postText").value.trim();
+  if (!text && !state.postDraftImage) {
+    showToast("Добавьте текст или фото", "error");
+    return;
+  }
+  setLoading(true);
+  try {
+    await addDoc(collection(db, "posts"), {
+      authorId: me.id,
+      authorName: me.nickname,
+      authorColor: me.avatarColor || "#3b82f6",
+      text,
+      imageUrl: state.postDraftImage || "",
+      likes: [],
+      comments: [],
+      createdAt: serverTimestamp(),
+    });
+    $("postText").value = "";
+    state.postDraftImage = null;
+    $("postImagePreviewWrap").classList.add("hidden");
+    showToast("Опубликовано", "success");
+  } catch (err) {
+    showToast("Ошибка публикации: " + err.message, "error");
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ============================================================
+// FRIENDS / PEOPLE
+// ============================================================
+function renderFriends() {
+  const grid = $("friendsGrid");
+  const me = state.currentUser;
+  if (!me) return;
+  const others = state.users.filter((u) => u.id !== me.id);
+  $("usersCountPill").textContent = others.length;
+
+  if (!others.length) {
+    grid.innerHTML = `<div class="empty-state">Пока никого нет</div>`;
+    return;
+  }
+
+  grid.innerHTML = others
+    .map((u) => {
+      const online = isUserOnline(u);
+      return `
+        <div class="friend-card">
+          <div class="friend-top">
+            ${avatarHtml(u, "avatar-lg")}
+            <div style="min-width:0;">
+              <div class="post-author-name-row">
+                <span class="post-author-name">${escapeHtml(u.nickname)}</span>
+                ${u.isAdmin ? `<span class="dev-badge">Разработчик</span>` : ""}
+              </div>
+              <div class="online-status-row ${online ? "is-online" : ""}">
+                <span class="online-dot"></span>
+                <span>${escapeHtml(formatLastSeen(u))}</span>
+              </div>
+            </div>
+          </div>
+          <div class="subtitle">${escapeHtml(u.status || "")}</div>
+          <button type="button" class="btn btn-secondary btn-sm" data-open-dm="${escapeHtml(u.id)}">Написать</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  grid.querySelectorAll("[data-open-dm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchTab("chats");
+      openChat("dm", btn.dataset.openDm);
+    });
+  });
+}
+
+// ============================================================
+// CHAT ROOMS LIST
+// ============================================================
+function getMessagesCollectionRef(chat) {
+  if (chat.type === "global") return collection(db, "global_messages");
+  if (chat.type === "dm") return collection(db, "dm_rooms", getDmRoomId(state.currentUser.id, chat.id), "messages");
+  if (chat.type === "group") return collection(db, "groups", chat.id, "messages");
+  if (chat.type === "channel") return collection(db, "channels", chat.id, "messages");
+  return null;
+}
+
+function renderChatRooms() {
+  const list = $("chatRoomsList");
+  const me = state.currentUser;
+  if (!me) return;
+
+  const q = state.chatSearch.trim().toLowerCase();
+  const rooms = [];
+
+  // Общий чат
+  rooms.push({
+    type: "global",
+    id: "global",
+    name: "Общий чат",
+    sub: "Все пользователи Glodegram",
+    entity: { name: "О", avatarColor: "#475569" },
+  });
+
+  // ЛС
+  state.users
+    .filter((u) => u.id !== me.id)
+    .forEach((u) => {
+      rooms.push({
+        type: "dm",
+        id: u.id,
+        name: u.nickname,
+        sub: formatLastSeen(u),
+        entity: u,
+      });
+    });
+
+  // Группы
+  state.groups.forEach((g) => {
+    const members = Array.isArray(g.members) ? g.members : [];
+    const banned = Array.isArray(g.bannedUsers) ? g.bannedUsers : [];
+    if (banned.includes(me.id) && !me.isAdmin) return;
+    if (members.includes(me.id) || g.creatorId === me.id || me.isAdmin) {
+      rooms.push({
+        type: "group",
+        id: g.id,
+        name: g.name || "Группа",
+        sub: `${members.length} уч.`,
+        entity: g,
+      });
+    }
+  });
+
+  // Каналы
+  state.channels.forEach((c) => {
+    const subs = Array.isArray(c.subscribers) ? c.subscribers : [];
+    const banned = Array.isArray(c.bannedUsers) ? c.bannedUsers : [];
+    if (banned.includes(me.id) && !me.isAdmin) return;
+    if (c.type !== "private" || subs.includes(me.id) || c.creatorId === me.id || me.isAdmin) {
+      rooms.push({
+        type: "channel",
+        id: c.id,
+        name: c.name || "Канал",
+        sub: `${subs.length} подп.`,
+        entity: c,
+      });
+    }
+  });
+
+  const filtered = rooms.filter((r) => {
+    if (state.chatFilter === "dm" && r.type !== "dm") return false;
+    if (state.chatFilter === "groups" && r.type !== "group") return false;
+    if (state.chatFilter === "channels" && r.type !== "channel") return false;
+    if (state.chatFilter === "global" && r.type !== "global") return false;
+    if (q && !r.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">Чаты не найдены</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((r) => {
+      const active = state.activeChat?.type === r.type && state.activeChat?.id === r.id;
+      return `
+        <button type="button" class="room-item ${active ? "active" : ""}" data-room-type="${r.type}" data-room-id="${escapeHtml(r.id)}">
+          ${avatarHtml(r.entity, "avatar-md")}
+          <div class="room-meta">
+            <div class="room-top-row">
+              <span class="room-name">${escapeHtml(r.name)}</span>
+            </div>
+            <div class="room-sub">${escapeHtml(r.sub)}</div>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll(".room-item").forEach((btn) => {
+    btn.addEventListener("click", () => openChat(btn.dataset.roomType, btn.dataset.roomId));
+  });
+}
+
+function openChat(type, id) {
+  cancelEditMessage();
+  hideMsgContextMenu();
+  state.activeChat = { type, id };
+  $("chatEmptyPlaceholder").classList.add("hidden");
+  $("chatActiveView").classList.remove("hidden");
+  $("tab-chats").classList.add("chat-room-open");
+  document.body.classList.add("mobile-chat-open");
+
+  updateActiveChatHeader();
+  renderChatRooms();
+
+  if (state.messagesUnsub) state.messagesUnsub();
+  const colRef = getMessagesCollectionRef(state.activeChat);
+  state.messagesUnsub = onSnapshot(query(colRef, orderBy("createdAt", "asc")), (snap) => {
+    state.activeMessages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderActiveMessages();
+  });
+}
+
+function updateActiveChatHeader() {
+  const chat = state.activeChat;
+  const me = state.currentUser;
+  if (!chat || !me) return;
+
+  const titleEl = $("activeChatTitle");
+  const subEl = $("activeChatSub");
+  const avatarEl = $("activeChatAvatar");
+  const composer = $("chatComposer");
+  const subBar = $("channelSubscriberBar");
+  const oldBanner = $("chatBlockedBanner");
+  if (oldBanner) oldBanner.remove();
+
+  subEl.classList.remove("is-online");
+  composer.classList.remove("hidden");
+  subBar.classList.add("hidden");
+
+  if (chat.type === "global") {
+    titleEl.textContent = "Общий чат";
+    subEl.textContent = `${state.users.length} пользователей`;
+    setAvatarElement(avatarEl, { name: "О", avatarColor: "#475569" });
+    return;
+  }
+
+  if (chat.type === "dm") {
+    const peer = state.usersMap.get(chat.id);
+    if (!peer) return;
+    titleEl.textContent = peer.nickname;
+    const online = isUserOnline(peer);
+    subEl.textContent = formatLastSeen(peer);
+    if (online) subEl.classList.add("is-online");
+    setAvatarElement(avatarEl, peer);
+
+    const peerBlockedMe = Array.isArray(peer.blacklist) && peer.blacklist.includes(me.id);
+    const iBlockedPeer = Array.isArray(me.blacklist) && me.blacklist.includes(peer.id);
+    if (peerBlockedMe || iBlockedPeer) {
+      composer.classList.add("hidden");
+      const banner = document.createElement("div");
+      banner.id = "chatBlockedBanner";
+      banner.className = "blocked-banner";
+      banner.textContent = iBlockedPeer
+        ? "Вы заблокировали этого пользователя. Разблокируйте его в информации о чате."
+        : "Вы в чёрном списке у этого пользователя.";
+      $("chatActiveView").appendChild(banner);
+    }
+    return;
+  }
+
+  if (chat.type === "group") {
+    const g = state.groups.find((x) => x.id === chat.id);
+    if (!g) return;
+    titleEl.textContent = g.name || "Группа";
+    subEl.textContent = `${(g.members || []).length} участников`;
+    setAvatarElement(avatarEl, g);
+    return;
+  }
+
+  if (chat.type === "channel") {
+    const c = state.channels.find((x) => x.id === chat.id);
+    if (!c) return;
+    const subs = Array.isArray(c.subscribers) ? c.subscribers : [];
+    titleEl.textContent = c.name || "Канал";
+    subEl.textContent = `${subs.length} подписчиков`;
+    setAvatarElement(avatarEl, c);
+
+    const canPost = c.creatorId === me.id || me.isAdmin;
+    if (!canPost) {
+      composer.classList.add("hidden");
+      subBar.classList.remove("hidden");
+      const isSub = subs.includes(me.id);
+      const subBtn = $("channelSubscribeBtn");
+      subBtn.textContent = isSub ? "Отписаться" : "Подписаться";
+      subBtn.className = isSub ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+      subBtn.onclick = async () => {
+        await updateDoc(doc(db, "channels", c.id), {
+          subscribers: isSub ? arrayRemove(me.id) : arrayUnion(me.id),
+        });
+      };
+    }
+  }
+}
+
+// ============================================================
+// MESSAGES RENDER + CONTEXT MENU + EDIT / DELETE
+// ============================================================
+function canDeleteMessage(msg) {
+  const me = state.currentUser;
+  const chat = state.activeChat;
+  if (!me || !chat || !msg) return false;
+  if (msg.senderId === me.id || me.isAdmin) return true;
+  if (chat.type === "group") {
+    const g = state.groups.find((x) => x.id === chat.id);
+    return g?.creatorId === me.id;
+  }
+  if (chat.type === "channel") {
+    const c = state.channels.find((x) => x.id === chat.id);
+    return c?.creatorId === me.id;
+  }
+  return false;
+}
+
+function renderActiveMessages() {
+  const wrap = $("chatMessages");
+  const me = state.currentUser;
+  if (!me) return;
+
+  if (!state.activeMessages.length) {
+    wrap.innerHTML = `<div class="empty-state">Сообщений пока нет</div>`;
+    return;
+  }
+
+  wrap.innerHTML = state.activeMessages
+    .map((m) => {
+      const isMine = m.senderId === me.id;
+      const sender = state.usersMap.get(m.senderId) || { nickname: m.senderName || "Пользователь", avatarColor: "#3b82f6" };
+      const showMore = isMine || canDeleteMessage(m);
+      return `
+        <div class="chat-msg ${isMine ? "mine" : "other"}" data-msg-id="${escapeHtml(m.id)}">
+          ${!isMine ? avatarHtml(sender, "avatar-sm") : ""}
+          <div class="chat-bubble" data-bubble-id="${escapeHtml(m.id)}">
+            <div class="chat-sender-row">
+              <span>${escapeHtml(sender.nickname || m.senderName)}</span>
+              <span class="chat-time">${formatTime(m.createdAt)}${m.edited ? `<span class="chat-edited-tag">изменено</span>` : ""}</span>
+            </div>
+            ${m.text ? `<div class="chat-text">${escapeHtml(m.text)}</div>` : ""}
+            ${m.imageUrl ? `<img class="chat-media" src="${escapeHtml(m.imageUrl)}" alt="Фото" />` : ""}
+            ${m.audioUrl ? `<audio class="chat-audio" controls src="${escapeHtml(m.audioUrl)}"></audio>` : ""}
+            ${m.videoUrl ? `<video class="chat-circle-video" controls playsinline src="${escapeHtml(m.videoUrl)}"></video>` : ""}
+          </div>
+          ${
+            showMore
+              ? `<button type="button" class="chat-msg-more-btn" data-more-id="${escapeHtml(m.id)}" aria-label="Действия с сообщением" title="Действия">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="5" r="2"></circle>
+                    <circle cx="12" cy="12" r="2"></circle>
+                    <circle cx="12" cy="19" r="2"></circle>
+                  </svg>
+                </button>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+
+  wrap.querySelectorAll("[data-more-id]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const msg = state.activeMessages.find((x) => x.id === btn.dataset.moreId);
+      if (!msg) return;
+      const rect = btn.getBoundingClientRect();
+      openMsgContextMenu(msg, rect.left, rect.bottom + 4);
+    });
+  });
+
+  wrap.querySelectorAll("[data-bubble-id]").forEach((bubble) => {
+    bubble.addEventListener("contextmenu", (e) => {
+      const msg = state.activeMessages.find((x) => x.id === bubble.dataset.bubbleId);
+      if (!msg) return;
+      e.preventDefault();
+      openMsgContextMenu(msg, e.clientX, e.clientY);
+    });
+
+    let pressTimer = null;
+    bubble.addEventListener("touchstart", (e) => {
+      const touch = e.touches[0];
+      pressTimer = setTimeout(() => {
+        const msg = state.activeMessages.find((x) => x.id === bubble.dataset.bubbleId);
+        if (msg) openMsgContextMenu(msg, touch.clientX, touch.clientY);
+      }, 450);
+    });
+    bubble.addEventListener("touchend", () => clearTimeout(pressTimer));
+    bubble.addEventListener("touchmove", () => clearTimeout(pressTimer));
+  });
+
+  wrap.scrollTop = wrap.scrollHeight;
+}
+
+function openMsgContextMenu(msg, x, y) {
+  const me = state.currentUser;
+  const canEdit = msg.senderId === me.id && Boolean(msg.text);
+  const canDel = canDeleteMessage(msg);
+  if (!canEdit && !canDel) return;
+
+  state.contextMsg = msg;
+  const menu = $("msgContextMenu");
+  $("msgCtxEditBtn").classList.toggle("hidden", !canEdit);
+  $("msgCtxDeleteBtn").classList.toggle("hidden", !canDel);
+
+  menu.classList.remove("hidden");
+  const mw = 180;
+  const mh = 90;
+  const left = Math.min(Math.max(8, x), window.innerWidth - mw - 8);
+  const top = Math.min(Math.max(8, y), window.innerHeight - mh - 8);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function startEditMessage(msg) {
+  state.editingMsg = { id: msg.id, text: msg.text || "" };
+  $("chatEditBar").classList.remove("hidden");
+  $("chatEditBarPreview").textContent = msg.text || "";
+  $("chatInput").value = msg.text || "";
+  $("chatInput").focus();
+  updateComposerButtons();
+  hideMsgContextMenu();
+}
+
+function cancelEditMessage() {
+  state.editingMsg = null;
+  $("chatEditBar")?.classList.add("hidden");
+  if ($("chatInput")) $("chatInput").value = "";
+  updateComposerButtons();
+}
+
+async function deleteMessage(msg) {
+  if (!msg || !state.activeChat) return;
+  hideMsgContextMenu();
+  if (!confirm("Удалить это сообщение?")) return;
+  const colRef = getMessagesCollectionRef(state.activeChat);
+  await deleteDoc(doc(colRef, msg.id));
+  showToast("Сообщение удалено", "success");
+}
+
+function updateComposerButtons() {
+  const hasText = $("chatInput").value.trim().length > 0;
+  $("chatSendBtn").classList.toggle("hidden", !hasText);
+  $("chatMediaActions").classList.toggle("hidden", hasText);
+}
+
+async function handleChatSend(e) {
+  e.preventDefault();
+  if (!state.activeChat || !state.currentUser) return;
+  const text = $("chatInput").value.trim();
+  if (!text) return;
+
+  const colRef = getMessagesCollectionRef(state.activeChat);
+  if (state.editingMsg) {
+    await updateDoc(doc(colRef, state.editingMsg.id), {
+      text,
+      edited: true,
+      editedAt: serverTimestamp(),
+    });
+    cancelEditMessage();
+    showToast("Сообщение изменено", "success");
+    return;
+  }
+
+  await addDoc(colRef, {
+    senderId: state.currentUser.id,
+    senderName: state.currentUser.nickname,
+    text,
+    createdAt: serverTimestamp(),
+  });
+  $("chatInput").value = "";
+  updateComposerButtons();
+}
+
+// ============================================================
+// CHAT INFO / MANAGE MODAL (ЛС / КАНАЛ / ГРУППА)
+// ============================================================
+function openChatInfoModal() {
+  const chat = state.activeChat;
+  const me = state.currentUser;
+  if (!chat || !me || chat.type === "global") return;
+
+  const body = $("chatInfoBody");
+  const titleEl = $("chatInfoTitle");
+
+  if (chat.type === "dm") {
+    const peer = state.usersMap.get(chat.id);
+    if (!peer) return;
+    titleEl.textContent = "Профиль собеседника";
+    const iBlocked = Array.isArray(me.blacklist) && me.blacklist.includes(peer.id);
+    body.innerHTML = `
+      <div class="info-hero">
+        ${avatarHtml(peer, "avatar-xxl")}
+        <div class="info-hero-title">${escapeHtml(peer.nickname)}</div>
+        <div class="info-hero-handle">@${escapeHtml(peer.username || peer.id)}</div>
+        <div class="online-status-row ${isUserOnline(peer) ? "is-online" : ""}">
+          <span class="online-dot"></span>
+          <span>${escapeHtml(formatLastSeen(peer))}</span>
+        </div>
+        ${peer.status ? `<div class="info-hero-desc">${escapeHtml(peer.status)}</div>` : ""}
+      </div>
+      <button id="toggleBlacklistBtn" type="button" class="btn ${iBlocked ? "btn-secondary" : "btn-danger-outline"} btn-block">
+        ${iBlocked ? "Разблокировать пользователя" : "Добавить в чёрный список"}
+      </button>
+    `;
+    $("toggleBlacklistBtn").addEventListener("click", async () => {
+      await updateDoc(doc(db, "users", me.id), {
+        blacklist: iBlocked ? arrayRemove(peer.id) : arrayUnion(peer.id),
+      });
+      showToast(iBlocked ? "Пользователь разблокирован" : "Добавлен в чёрный список", "success");
+      closeModal("chatInfoModal");
+    });
+    openModal("chatInfoModal");
+    return;
+  }
+
+  if (chat.type === "channel") {
+    const c = state.channels.find((x) => x.id === chat.id);
+    if (!c) return;
+    titleEl.textContent = "О канале";
+    const subs = Array.isArray(c.subscribers) ? c.subscribers : [];
+    const isSub = subs.includes(me.id);
+    const isManager = c.creatorId === me.id || me.isAdmin;
+
+    body.innerHTML = `
+      <div class="info-hero">
+        ${avatarHtml(c, "avatar-xxl")}
+        <div class="info-hero-title">${escapeHtml(c.name || "Канал")}</div>
+        <div class="info-hero-handle">${subs.length} подписчиков</div>
+        ${c.description ? `<div class="info-hero-desc">${escapeHtml(c.description)}</div>` : ""}
+      </div>
+      <button id="infoChannelSubBtn" type="button" class="btn ${isSub ? "btn-secondary" : "btn-primary"} btn-block">
+        ${isSub ? "Отписаться" : "Подписаться"}
+      </button>
+      ${
+        isManager
+          ? `
+        <div class="info-section">
+          <div class="info-section-title">Управление каналом</div>
+          <form id="editChannelForm" class="modal-body-stack">
+            <div class="form-group" style="margin:0;">
+              <label>Название</label>
+              <input id="editChannelName" type="text" value="${escapeHtml(c.name || "")}" required />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Описание</label>
+              <textarea id="editChannelDesc">${escapeHtml(c.description || "")}</textarea>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Новая аватарка</label>
+              <input id="editChannelAvatarFile" type="file" accept="image/*" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Сохранить изменения</button>
+          </form>
+        </div>
+        <div class="info-section">
+          <div class="info-section-title">Подписчики (${subs.length})</div>
+          <div id="channelSubsList">
+            ${
+              subs.length
+                ? subs
+                    .map((uid) => {
+                      const u = state.usersMap.get(uid) || { id: uid, nickname: uid };
+                      const isOwner = uid === c.creatorId;
+                      return `
+                        <div class="member-row">
+                          <div class="member-row-left">
+                            ${avatarHtml(u, "avatar-sm")}
+                            <span class="member-row-name">${escapeHtml(u.nickname)}</span>
+                          </div>
+                          ${
+                            !isOwner && uid !== me.id
+                              ? `<div class="member-row-actions">
+                                  <button type="button" class="btn btn-secondary btn-sm" data-ch-kick="${escapeHtml(uid)}">Исключить</button>
+                                  <button type="button" class="btn btn-danger-outline btn-sm" data-ch-ban="${escapeHtml(uid)}">Бан</button>
+                                </div>`
+                              : `<span class="subtitle">${isOwner ? "Создатель" : ""}</span>`
+                          }
+                        </div>
+                      `;
+                    })
+                    .join("")
+                : `<div class="subtitle">Подписчиков пока нет</div>`
+            }
+          </div>
+        </div>
+        <button id="deleteChannelBtn" type="button" class="btn btn-danger-outline btn-block">Удалить канал</button>
+      `
+          : ""
+      }
+    `;
+
+    $("infoChannelSubBtn").addEventListener("click", async () => {
+      await updateDoc(doc(db, "channels", c.id), {
+        subscribers: isSub ? arrayRemove(me.id) : arrayUnion(me.id),
+      });
+      openChatInfoModal();
+    });
+
+    if (isManager) {
+      $("editChannelForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const updates = {
+          name: $("editChannelName").value.trim(),
+          description: $("editChannelDesc").value.trim(),
+        };
+        const file = $("editChannelAvatarFile").files?.[0];
+        if (file) {
+          updates.avatarUrl = await compressImageFile(file, 360, 0.8);
+        }
+        await updateDoc(doc(db, "channels", c.id), updates);
+        showToast("Канал обновлён", "success");
+        openChatInfoModal();
+      });
+
+      body.querySelectorAll("[data-ch-kick]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await updateDoc(doc(db, "channels", c.id), { subscribers: arrayRemove(btn.dataset.chKick) });
+          showToast("Пользователь исключён", "success");
+          openChatInfoModal();
+        });
+      });
+
+      body.querySelectorAll("[data-ch-ban]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const uid = btn.dataset.chBan;
+          await updateDoc(doc(db, "channels", c.id), {
+            subscribers: arrayRemove(uid),
+            bannedUsers: arrayUnion(uid),
+          });
+          showToast("Пользователь добавлен в чёрный список канала", "success");
+          openChatInfoModal();
+        });
+      });
+
+      $("deleteChannelBtn").addEventListener("click", async () => {
+        if (!confirm("Удалить канал навсегда?")) return;
+        await deleteDoc(doc(db, "channels", c.id));
+        closeModal("chatInfoModal");
+        $("chatActiveView").classList.add("hidden");
+        $("chatEmptyPlaceholder").classList.remove("hidden");
+        state.activeChat = null;
+        showToast("Канал удалён", "success");
+      });
+    }
+
+    openModal("chatInfoModal");
+    return;
+  }
+
+  if (chat.type === "group") {
+    const g = state.groups.find((x) => x.id === chat.id);
+    if (!g) return;
+    titleEl.textContent = "О группе";
+    const members = Array.isArray(g.members) ? g.members : [];
+    const isManager = g.creatorId === me.id || me.isAdmin;
+    const candidates = state.users.filter((u) => !members.includes(u.id));
+
+    body.innerHTML = `
+      <div class="info-hero">
+        ${avatarHtml(g, "avatar-xxl")}
+        <div class="info-hero-title">${escapeHtml(g.name || "Группа")}</div>
+        <div class="info-hero-handle">${members.length} участников</div>
+        ${g.description ? `<div class="info-hero-desc">${escapeHtml(g.description)}</div>` : ""}
+      </div>
+      ${
+        isManager
+          ? `
+        <div class="info-section">
+          <div class="info-section-title">Управление группой</div>
+          <form id="editGroupForm" class="modal-body-stack">
+            <div class="form-group" style="margin:0;">
+              <label>Название</label>
+              <input id="editGroupName" type="text" value="${escapeHtml(g.name || "")}" required />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Описание</label>
+              <textarea id="editGroupDesc">${escapeHtml(g.description || "")}</textarea>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label>Новая аватарка</label>
+              <input id="editGroupAvatarFile" type="file" accept="image/*" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Сохранить изменения</button>
+          </form>
+        </div>
+        ${
+          candidates.length
+            ? `
+          <div class="info-section">
+            <div class="info-section-title">Добавить участника</div>
+            ${candidates
+              .map(
+                (u) => `
+              <div class="member-row">
+                <div class="member-row-left">
+                  ${avatarHtml(u, "avatar-sm")}
+                  <span class="member-row-name">${escapeHtml(u.nickname)}</span>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-gr-add="${escapeHtml(u.id)}">Добавить</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>`
+            : ""
+        }
+      `
+          : ""
+      }
+      <div class="info-section">
+        <div class="info-section-title">Участники (${members.length})</div>
+        ${members
+          .map((uid) => {
+            const u = state.usersMap.get(uid) || { id: uid, nickname: uid };
+            const isOwner = uid === g.creatorId;
+            return `
+              <div class="member-row">
+                <div class="member-row-left">
+                  ${avatarHtml(u, "avatar-sm")}
+                  <span class="member-row-name">${escapeHtml(u.nickname)}</span>
+                </div>
+                ${
+                  isManager && !isOwner && uid !== me.id
+                    ? `<div class="member-row-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" data-gr-kick="${escapeHtml(uid)}">Исключить</button>
+                        <button type="button" class="btn btn-danger-outline btn-sm" data-gr-ban="${escapeHtml(uid)}">Бан</button>
+                      </div>`
+                    : `<span class="subtitle">${isOwner ? "Создатель" : ""}</span>`
+                }
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+
+    if (isManager) {
+      $("editGroupForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const updates = {
+          name: $("editGroupName").value.trim(),
+          description: $("editGroupDesc").value.trim(),
+        };
+        const file = $("editGroupAvatarFile").files?.[0];
+        if (file) {
+          updates.avatarUrl = await compressImageFile(file, 360, 0.8);
+        }
+        await updateDoc(doc(db, "groups", g.id), updates);
+        showToast("Группа обновлена", "success");
+        openChatInfoModal();
+      });
+
+      body.querySelectorAll("[data-gr-add]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await updateDoc(doc(db, "groups", g.id), {
+            members: arrayUnion(btn.dataset.grAdd),
+            bannedUsers: arrayRemove(btn.dataset.grAdd),
+          });
+          showToast("Участник добавлен", "success");
+          openChatInfoModal();
+        });
+      });
+
+      body.querySelectorAll("[data-gr-kick]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await updateDoc(doc(db, "groups", g.id), { members: arrayRemove(btn.dataset.grKick) });
+          showToast("Участник исключён", "success");
+          openChatInfoModal();
+        });
+      });
+
+      body.querySelectorAll("[data-gr-ban]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const uid = btn.dataset.grBan;
+          await updateDoc(doc(db, "groups", g.id), {
+            members: arrayRemove(uid),
+            bannedUsers: arrayUnion(uid),
+          });
+          showToast("Участник забанен", "success");
+          openChatInfoModal();
+        });
+      });
+    }
+
+    openModal("chatInfoModal");
+  }
+}
+
+// ============================================================
+// CREATE GROUP / CHANNEL / REPOST
+// ============================================================
+function fillUsersChecklist(containerId) {
+  const me = state.currentUser;
+  const el = $(containerId);
+  const others = state.users.filter((u) => u.id !== me.id);
+  el.innerHTML = others.length
+    ? others
+        .map(
+          (u) => `
+      <label class="checklist-item">
+        <span>${escapeHtml(u.nickname)}</span>
+        <input type="checkbox" value="${escapeHtml(u.id)}" />
+      </label>`
+        )
+        .join("")
+    : `<div class="subtitle" style="padding:6px;">Нет других пользователей</div>`;
+}
+
+function openRepostModal(postId) {
+  const post = state.posts.find((x) => x.id === postId);
+  if (!post) return;
+  state.repostPostId = postId;
+  $("repostPreview").textContent = post.text || "Фото-пост";
+  const targets = $("repostTargets");
+  targets.innerHTML = `<button type="button" class="btn btn-secondary btn-block" data-repost-target="global">Общий чат</button>`;
+  targets.querySelectorAll("[data-repost-target]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await addDoc(collection(db, "global_messages"), {
+        senderId: state.currentUser.id,
+        senderName: state.currentUser.nickname,
+        text: `Пересланный пост: ${post.text || ""}`,
+        imageUrl: post.imageUrl || "",
+        createdAt: serverTimestamp(),
+      });
+      closeModal("repostModal");
+      showToast("Пост переслан в общий чат", "success");
+    });
+  });
+  openModal("repostModal");
+}
+
+// ============================================================
+// VOICE & VIDEO CIRCLE RECORDING
+// ============================================================
+async function toggleVoiceRecord() {
+  if (state.mediaRecorder && state.recordingType === "voice") {
+    state.mediaRecorder.stop();
+    return;
+  }
+  if (!state.activeChat) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    state.mediaRecorder = rec;
+    state.mediaStream = stream;
+    state.recordingType = "voice";
+    $("chatVoiceBtn").classList.add("recording");
+
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    rec.onstop = async () => {
+      clearTimeout(state.recordTimer);
+      stream.getTracks().forEach((t) => t.stop());
+      $("chatVoiceBtn").classList.remove("recording");
+      state.mediaRecorder = null;
+      const blob = new Blob(chunks, { type: "audio/webm" });
+      const dataUrl = await blobToDataUrl(blob);
+      await addDoc(getMessagesCollectionRef(state.activeChat), {
+        senderId: state.currentUser.id,
+        senderName: state.currentUser.nickname,
+        audioUrl: dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    };
+    rec.start();
+    state.recordTimer = setTimeout(() => {
+      if (rec.state === "recording") rec.stop();
+    }, 15000);
+  } catch (err) {
+    showToast("Нет доступа к микрофону", "error");
+  }
+}
+
+async function startCircleRecord() {
+  if (!state.activeChat) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const preview = $("circleRecordPreview");
+    preview.srcObject = stream;
+    preview.classList.remove("hidden");
+    $("callModalTitle").textContent = "Запись кружка";
+    $("callModalStatus").textContent = "Запись до 6 секунд...";
+    openModal("callModal");
+
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    state.mediaRecorder = rec;
+    state.mediaStream = stream;
+    state.recordingType = "circle";
+
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    rec.onstop = async () => {
+      clearTimeout(state.recordTimer);
+      stream.getTracks().forEach((t) => t.stop());
+      preview.classList.add("hidden");
+      closeModal("callModal");
+      state.mediaRecorder = null;
+      const blob = new Blob(chunks, { type: "video/webm" });
+      const dataUrl = await blobToDataUrl(blob);
+      await addDoc(getMessagesCollectionRef(state.activeChat), {
+        senderId: state.currentUser.id,
+        senderName: state.currentUser.nickname,
+        videoUrl: dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    };
+    rec.start();
+    state.recordTimer = setTimeout(() => {
+      if (rec.state === "recording") rec.stop();
+    }, 6000);
+  } catch (err) {
+    showToast("Нет доступа к камере", "error");
+  }
+}
+
+// ============================================================
+// EVENT LISTENERS
+// ============================================================
+document.addEventListener("DOMContentLoaded", () => {
+  renderColorPicker("authColorPicker", state.authSelectedColor, (c) => {
+    state.authSelectedColor = c;
+    updateAuthPreview();
+  });
+  renderColorPicker("settingsColorPicker", state.settingsSelectedColor, (c) => {
+    state.settingsSelectedColor = c;
+  });
+
+  $("authNickname").addEventListener("input", updateAuthPreview);
+  $("authForm").addEventListener("submit", handleAuthSubmit);
+
+  // Навигация
+  document.querySelectorAll(".nav-item, .bottom-nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  // Выпадающее меню бренда
+  const toggleBrandMenu = (ddId) => (e) => {
+    e.stopPropagation();
+    const dd = $(ddId);
+    const wasHidden = dd.classList.contains("hidden");
+    closeAllDropdowns();
+    if (wasHidden) dd.classList.remove("hidden");
+  };
+  $("brandMenuBtn").addEventListener("click", toggleBrandMenu("brandDropdown"));
+  $("mobileBrandMenuBtn").addEventListener("click", toggleBrandMenu("mobileBrandDropdown"));
+
+  document.querySelectorAll("[data-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.action;
+      closeAllDropdowns();
+      if (action === "create-group") {
+        fillUsersChecklist("groupMembersChecklist");
+        openModal("createGroupModal");
+      } else if (action === "create-channel") {
+        fillUsersChecklist("channelSubsChecklist");
+        openModal("createChannelModal");
+      } else if (action === "open-settings") {
+        $("settingsStatusInput").value = state.currentUser?.status || "";
+        state.settingsSelectedColor = state.currentUser?.avatarColor || AVATAR_COLORS[0];
+        renderColorPicker("settingsColorPicker", state.settingsSelectedColor, (c) => {
+          state.settingsSelectedColor = c;
+        });
+        openModal("settingsModal");
+      } else if (action === "switch-account" || action === "logout") {
+        logout();
+      }
+    });
+  });
+
+  document.addEventListener("click", () => closeAllDropdowns());
+
+  // Модалки
+  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+    bd.addEventListener("click", (e) => {
+      if (e.target === bd) bd.classList.add("hidden");
+    });
+  });
+
+  // Лента
+  $("postImagePickBtn").addEventListener("click", () => $("postImageFile").click());
+  $("postImageFile").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    state.postDraftImage = await compressImageFile(file, 960, 0.8);
+    $("postImagePreview").src = state.postDraftImage;
+    $("postImagePreviewWrap").classList.remove("hidden");
+  });
+  $("postImageRemoveBtn").addEventListener("click", () => {
+    state.postDraftImage = null;
+    $("postImageFile").value = "";
+    $("postImagePreviewWrap").classList.add("hidden");
+  });
+  $("createPostForm").addEventListener("submit", handleCreatePost);
+
+  // Чаты
+  $("chatSearchInput").addEventListener("input", (e) => {
+    state.chatSearch = e.target.value;
+    renderChatRooms();
+  });
+  document.querySelectorAll("#chatFilters .chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll("#chatFilters .chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      state.chatFilter = chip.dataset.filter;
+      renderChatRooms();
+    });
+  });
+  $("chatBackBtn").addEventListener("click", () => {
+    $("tab-chats").classList.remove("chat-room-open");
+    document.body.classList.remove("mobile-chat-open");
+  });
+  $("chatHeaderTrigger").addEventListener("click", openChatInfoModal);
+  $("chatInput").addEventListener("input", updateComposerButtons);
+  $("chatComposer").addEventListener("submit", handleChatSend);
+  $("chatEditCancelBtn").addEventListener("click", cancelEditMessage);
+
+  $("chatAttachBtn").addEventListener("click", () => $("chatPhotoFile").click());
+  $("chatPhotoFile").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !state.activeChat) return;
+    const dataUrl = await compressImageFile(file, 800, 0.78);
+    await addDoc(getMessagesCollectionRef(state.activeChat), {
+      senderId: state.currentUser.id,
+      senderName: state.currentUser.nickname,
+      imageUrl: dataUrl,
+      createdAt: serverTimestamp(),
+    });
+    e.target.value = "";
+  });
+
+  $("chatVoiceBtn").addEventListener("click", toggleVoiceRecord);
+  $("chatCircleBtn").addEventListener("click", startCircleRecord);
+  $("chatCallBtn").addEventListener("click", () => {
+    $("callModalTitle").textContent = "Аудиозвонок";
+    $("callModalStatus").textContent = "Вызов собеседника...";
+    $("circleRecordPreview").classList.add("hidden");
+    openModal("callModal");
+  });
+  $("callHangupBtn").addEventListener("click", () => {
+    if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+      state.mediaRecorder.stop();
+    } else if (state.mediaStream) {
+      state.mediaStream.getTracks().forEach((t) => t.stop());
+    }
+    closeModal("callModal");
+  });
+
+  // Контекстное меню сообщений
+  $("msgCtxEditBtn").addEventListener("click", () => {
+    if (state.contextMsg) startEditMessage(state.contextMsg);
+  });
+  $("msgCtxDeleteBtn").addEventListener("click", () => {
+    if (state.contextMsg) deleteMessage(state.contextMsg);
+  });
+
+  // Создание группы
+  $("groupAvatarFile").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    state.groupDraftAvatar = await compressImageFile(file, 360, 0.8);
+    $("groupAvatarPreview").src = state.groupDraftAvatar;
+    $("groupAvatarPreview").classList.remove("hidden");
+  });
+  $("createGroupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("groupNameInput").value.trim();
+    const description = $("groupDescInput").value.trim();
+    const checked = [...$("groupMembersChecklist").querySelectorAll("input:checked")].map((i) => i.value);
+    const members = Array.from(new Set([state.currentUser.id, ...checked]));
+    await addDoc(collection(db, "groups"), {
+      name,
+      description,
+      avatarUrl: state.groupDraftAvatar || "",
+      avatarColor: "#475569",
+      creatorId: state.currentUser.id,
+      members,
+      bannedUsers: [],
+      createdAt: serverTimestamp(),
+    });
+    state.groupDraftAvatar = null;
+    $("createGroupForm").reset();
+    $("groupAvatarPreview").classList.add("hidden");
+    closeModal("createGroupModal");
+    showToast("Группа создана", "success");
+  });
+
+  // Создание канала
+  $("channelAvatarFile").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    state.channelDraftAvatar = await compressImageFile(file, 360, 0.8);
+    $("channelAvatarPreview").src = state.channelDraftAvatar;
+    $("channelAvatarPreview").classList.remove("hidden");
+  });
+  $("createChannelForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("channelNameInput").value.trim();
+    const description = $("channelDescInput").value.trim();
+    const type = document.querySelector('input[name="channelType"]:checked')?.value || "public";
+    const checked = [...$("channelSubsChecklist").querySelectorAll("input:checked")].map((i) => i.value);
+    const subscribers = Array.from(new Set([state.currentUser.id, ...checked]));
+    await addDoc(collection(db, "channels"), {
+      name,
+      description,
+      type,
+      avatarUrl: state.channelDraftAvatar || "",
+      avatarColor: "#3b82f6",
+      creatorId: state.currentUser.id,
+      subscribers,
+      bannedUsers: [],
+      createdAt: serverTimestamp(),
+    });
+    state.channelDraftAvatar = null;
+    $("createChannelForm").reset();
+    $("channelAvatarPreview").classList.add("hidden");
+    closeModal("createChannelModal");
+    showToast("Канал создан", "success");
+  });
+
+  // Профиль и настройки
+  $("statusPresets").innerHTML = STATUS_PRESETS.map(
+    (s) => `<button type="button" class="chip" data-preset="${escapeHtml(s)}">${escapeHtml(s)}</button>`
+  ).join("");
+  $("statusPresets").querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await updateDoc(doc(db, "users", state.currentUser.id), { status: btn.dataset.preset });
+      showToast("Статус обновлён", "success");
+    });
+  });
+  $("statusForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await updateDoc(doc(db, "users", state.currentUser.id), { status: $("statusInput").value.trim() });
+    showToast("Статус сохранён", "success");
+  });
+  $("profileAvatarBtn").addEventListener("click", () => $("profileAvatarFile").click());
+  $("profileAvatar").addEventListener("click", () => $("profileAvatarFile").click());
+  $("profileAvatarFile").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = await compressImageFile(file, 360, 0.8);
+    await updateDoc(doc(db, "users", state.currentUser.id), { avatarUrl: url });
+    showToast("Аватарка обновлена", "success");
+  });
+  $("profileLogoutBtn").addEventListener("click", logout);
+
+  $("settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await updateDoc(doc(db, "users", state.currentUser.id), {
+      status: $("settingsStatusInput").value.trim(),
+      avatarColor: state.settingsSelectedColor,
+    });
+    closeModal("settingsModal");
+    showToast("Настройки сохранены", "success");
+  });
+
+  restoreSession();
+});
