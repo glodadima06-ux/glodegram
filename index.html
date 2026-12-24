@@ -17,7 +17,7 @@
       </div>
 
       <div class="avatar-preview-wrap">
-        <div id="authAvatarPreview" class="avatar avatar-xl" style="background: #5865F2;">G</div>
+        <div id="authAvatarPreview" class="avatar avatar-xl" style="background: #3390ec;">G</div>
         <span class="avatar-preview-hint">Предпросмотр аватарки</span>
       </div>
 
@@ -124,52 +124,59 @@
         <div id="postsList" class="posts-list"></div>
       </section>
 
-      <!-- ЧАТЫ -->
+      <!-- ЧАТЫ (Telegram Web стиль) -->
       <section id="tab-chats" class="tab-panel chat-panel">
-        <div class="panel-header chat-header-bar">
-          <div>
-            <h2 id="activeChatTitle">Чаты</h2>
-            <p id="activeChatSub" class="subtitle">Выберите диалог, группу, канал или общий чат</p>
-          </div>
-          <div id="activeChatActions" class="chat-header-actions"></div>
-        </div>
-
-        <div id="chatFilters" class="filter-bar">
-          <button type="button" class="chip active" data-filter="all">Все</button>
-          <button type="button" class="chip" data-filter="dm">Личные</button>
-          <button type="button" class="chip" data-filter="groups">Группы</button>
-          <button type="button" class="chip" data-filter="channels">Каналы</button>
-          <button type="button" class="chip" data-filter="global">Общий чат</button>
-        </div>
-
         <div class="chat-layout">
-          <div id="chatRoomsList" class="chat-rooms-list"></div>
+          <!-- Левая колонка: поиск, фильтры, список чатов -->
+          <aside class="chat-sidebar">
+            <div class="chat-sidebar-top">
+              <input id="chatSearchInput" type="search" class="chat-search-input" placeholder="Поиск по чатам..." autocomplete="off" />
+              <div id="chatFilters" class="filter-bar">
+                <button type="button" class="chip active" data-filter="all">Все</button>
+                <button type="button" class="chip" data-filter="dm">Личные</button>
+                <button type="button" class="chip" data-filter="groups">Группы</button>
+                <button type="button" class="chip" data-filter="channels">Каналы</button>
+                <button type="button" class="chip" data-filter="global">Общий</button>
+              </div>
+            </div>
+            <div id="chatRoomsList" class="chat-rooms-list"></div>
+          </aside>
 
+          <!-- Правая колонка: пустое состояние / активный чат -->
           <div class="chat-stage">
-            <div id="chatMessages" class="chat-messages"></div>
+            <div id="chatEmptyPlaceholder" class="chat-empty-placeholder">
+              <div class="chat-empty-badge">Выберите, кому хотели бы написать</div>
+            </div>
 
-            <!-- Обычный ввод сообщений (общий чат, личные, группы, или создатель канала) -->
-            <form id="chatComposer" class="chat-composer">
-              <div class="media-quick-bar">
-                <input id="chatMediaUrl" type="url" placeholder="URL фото / GIF / стикера" />
-                <div class="sticker-row">
-                  <button type="button" class="chip sticker-btn" data-sticker="🔥">🔥</button>
-                  <button type="button" class="chip sticker-btn" data-sticker="😂">😂</button>
-                  <button type="button" class="chip sticker-btn" data-sticker="❤️">❤️</button>
-                  <button type="button" class="chip sticker-btn" data-sticker="👑">👑</button>
-                  <button type="button" class="chip sticker-btn" data-sticker="🚀">🚀</button>
+            <div id="chatActiveView" class="chat-active-view hidden">
+              <header class="chat-topbar">
+                <button id="chatBackBtn" type="button" class="icon-btn chat-back-btn" aria-label="Назад к чатам">←</button>
+                <div id="activeChatAvatar" class="avatar avatar-md"></div>
+                <div id="activeChatHeaderMeta" class="chat-topbar-meta">
+                  <div id="activeChatTitle" class="chat-topbar-title">Чат</div>
+                  <div id="activeChatSub" class="chat-topbar-sub">в сети</div>
                 </div>
-              </div>
-              <div class="chat-input-bar">
-                <input id="chatInput" type="text" placeholder="Написать сообщение..." autocomplete="off" />
-                <button type="submit" class="btn btn-primary btn-send">➤</button>
-              </div>
-            </form>
+                <div id="activeChatActions" class="chat-header-actions"></div>
+                <button id="chatCallBtn" type="button" class="icon-btn" title="Аудиозвонок" aria-label="Аудиозвонок">📞</button>
+              </header>
 
-            <!-- Панель подписчика канала -->
-            <div id="channelSubscriberBar" class="channel-sub-bar hidden">
-              <span class="subtitle">Публиковать в канале может только создатель и Разработчик 👑</span>
-              <button id="channelSubscribeBtn" type="button" class="btn btn-primary btn-sm">Подписаться</button>
+              <div id="chatMessages" class="chat-messages"></div>
+
+              <form id="chatComposer" class="chat-composer">
+                <input id="chatPhotoFile" type="file" accept="image/*" class="hidden" />
+                <button id="chatAttachBtn" type="button" class="icon-btn" title="Прикрепить фото" aria-label="Прикрепить фото">📎</button>
+                <input id="chatInput" type="text" placeholder="Написать сообщение..." autocomplete="off" />
+                <div id="chatMediaActions" class="chat-media-actions">
+                  <button id="chatVoiceBtn" type="button" class="icon-btn" title="Голосовое (до 15 сек)" aria-label="Голосовое сообщение">🎤</button>
+                  <button id="chatCircleBtn" type="button" class="icon-btn" title="Видеокружок (до 6 сек)" aria-label="Видеокружок">⭕</button>
+                </div>
+                <button id="chatSendBtn" type="submit" class="btn-send hidden" title="Отправить" aria-label="Отправить">➤</button>
+              </form>
+
+              <div id="channelSubscriberBar" class="channel-sub-bar hidden">
+                <span class="subtitle">Публиковать в канале может только создатель и Разработчик 👑</span>
+                <button id="channelSubscribeBtn" type="button" class="btn btn-primary btn-sm">Подписаться</button>
+              </div>
             </div>
           </div>
         </div>
@@ -357,6 +364,23 @@
           <button type="submit" class="btn btn-primary">Сохранить</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Модальное окно аудиозвонка / видеокружка -->
+  <div id="callModal" class="modal-backdrop hidden">
+    <div class="modal-card call-modal-card">
+      <div class="modal-header">
+        <h3 id="callModalTitle">📞 Звонок</h3>
+        <button type="button" class="modal-close" data-close-modal="callModal">✕</button>
+      </div>
+      <div id="callModalBody" class="modal-body-stack">
+        <video id="circleRecordPreview" class="circle-preview hidden" autoplay muted playsinline></video>
+        <p id="callModalStatus" class="subtitle">Подключение...</p>
+      </div>
+      <div class="modal-footer">
+        <button id="callHangupBtn" type="button" class="btn btn-danger-outline">Завершить</button>
+      </div>
     </div>
   </div>
 
