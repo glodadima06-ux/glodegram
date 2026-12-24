@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f1117" />
+  <meta name="apple-mobile-web-app-title" content="Glodegram" />
+  <title>Glodegram</title>
+  <link rel="icon" href="icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icon.png" />
+
+  <!-- Open Graph -->
+  <meta property="og:title" content="Glodegram" />
+  <meta property="og:description" content="Закрытая соцсеть для своих: лента, короткие видео, GIF, стикеры, личные чаты и избранное." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="icon.png" />
+
+  <link rel="stylesheet" href="style.css" />
+  <!-- Firebase compat v10.12.2 -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+</head>
+<body>
+  <!-- Экран загрузки -->
+  <div id="loading-overlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+  </div>
+
+  <!-- Всплывающие уведомления -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- ЭКРАН БЛОКИРОВКИ (БАН) -->
+  <section id="banned-screen" class="auth-screen hidden">
+    <div class="auth-card banned-card">
+      <div class="logo-badge danger-badge">🚫</div>
+      <h1>Аккаунт заблокирован</h1>
+      <p class="banned-text">
+        Аккаунт заблокирован администратором. Причина: <strong id="banned-reason-text">не указана</strong>
+      </p>
+      <button type="button" id="banned-logout-btn" class="btn btn-danger-outline btn-block">
+        Выйти из аккаунта
+      </button>
+    </div>
+  </section>
+
+  <!-- ЭКРАН АВТОРИЗАЦИИ -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <div class="logo-badge"><img src="icon.png" alt="Glodegram" onerror="this.remove();this.parentElement.textContent='🌐';" /></div>
+        <h1>Glodegram</h1>
+        <p>Закрытая соцсеть для своих</p>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="auth-tab-login" class="auth-tab active" data-auth-mode="login" role="tab">Вход</button>
+        <button type="button" id="auth-tab-register" class="auth-tab" data-auth-mode="register" role="tab">Регистрация</button>
+      </div>
+
+      <form id="auth-form" autocomplete="off">
+        <div id="auth-avatar-preview-wrap" class="avatar-preview-wrap hidden">
+          <div id="auth-avatar-preview" class="avatar avatar-xl" style="background: #5865F2;">?</div>
+          <span class="avatar-preview-hint">Предпросмотр аватарки</span>
+        </div>
+
+        <div class="form-group">
+          <label for="auth-nickname">Никнейм (имя)</label>
+          <input type="text" id="auth-nickname" placeholder="Например, Димон" maxlength="24" required />
+        </div>
+
+        <div id="auth-username-group" class="form-group hidden">
+          <label for="auth-username">Юзернейм (@username)</label>
+          <input type="text" id="auth-username" placeholder="@dimon" maxlength="24" />
+        </div>
+
+        <div class="form-group">
+          <label for="auth-password">Пароль</label>
+          <div class="password-wrap">
+            <input type="password" id="auth-password" placeholder="Введите пароль" maxlength="64" required />
+            <button type="button" id="toggle-auth-password" class="eye-btn" aria-label="Показать пароль">👁️</button>
+          </div>
+        </div>
+
+        <div id="auth-color-group" class="form-group hidden">
+          <label>Цвет аватарки</label>
+          <div id="auth-color-picker" class="color-picker">
+            <button type="button" class="color-swatch active" data-color="#5865F2" style="background: #5865F2;" aria-label="Синий"></button>
+            <button type="button" class="color-swatch" data-color="#7c3aed" style="background: #7c3aed;" aria-label="Фиолетовый"></button>
+            <button type="button" class="color-swatch" data-color="#ec4899" style="background: #ec4899;" aria-label="Розовый"></button>
+            <button type="button" class="color-swatch" data-color="#10b981" style="background: #10b981;" aria-label="Изумрудный"></button>
+            <button type="button" class="color-swatch" data-color="#f59e0b" style="background: #f59e0b;" aria-label="Янтарный"></button>
+            <button type="button" class="color-swatch" data-color="#ef4444" style="background: #ef4444;" aria-label="Красный"></button>
+          </div>
+        </div>
+
+        <div id="auth-error" class="error-banner hidden"></div>
+
+        <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-block">
+          Войти
+        </button>
+
+        <p id="auth-hint" class="auth-hint">
+          Войдите в существующий аккаунт — все ваши посты, чаты и аватарка сохранятся.
+        </p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ОСНОВНОЕ ПРИЛОЖЕНИЕ (ЦЕНТРАЛЬНАЯ КОЛОНКА) -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="glass-header">
+      <div class="header-inner">
+        <div class="brand-menu-wrap">
+          <button type="button" id="brand-menu-btn" class="brand-btn" aria-expanded="false">
+            <span class="logo-badge small"><img src="icon.png" alt="" onerror="this.remove();this.parentElement.textContent='🌐';" /></span>
+            <span class="brand-title">Glodegram</span>
+            <span class="brand-chevron">▾</span>
+          </button>
+
+          <div id="brand-dropdown" class="dropdown-menu hidden" role="menu">
+            <button type="button" class="dropdown-item" data-menu-action="settings">⚙️ Настройки</button>
+            <button type="button" class="dropdown-item" data-menu-action="switch-account">🔄 Сменить аккаунт</button>
+            <div class="dropdown-divider"></div>
+            <button type="button" class="dropdown-item danger" data-menu-action="logout">🚪 Выйти</button>
+          </div>
+        </div>
+
+        <div id="header-user-chip" class="header-user-chip"></div>
+      </div>
+    </header>
+
+    <main class="center-column">
+      <!-- Плашка активного мута -->
+      <div id="mute-banner" class="mute-banner hidden"></div>
+
+      <!-- ВКЛАДКА: ЛЕНТА -->
+      <section id="tab-feed" class="tab-panel active">
+        <form id="create-post-form" class="card create-post-card">
+          <div class="create-post-top">
+            <div id="post-form-avatar" class="avatar avatar-md">?</div>
+            <textarea
+              id="post-text"
+              rows="3"
+              placeholder="Что нового в Glodegram?"
+              maxlength="2000"
+            ></textarea>
+          </div>
+
+          <div class="create-post-bottom">
+            <input
+              type="url"
+              id="post-image-url"
+              class="post-image-input"
+              placeholder="Ссылка на фото/GIF (URL) — необязательно"
+            />
+            <label class="btn btn-secondary btn-sm file-btn" for="post-image-file">📷 Фото / GIF</label>
+            <input type="file" id="post-image-file" accept="image/*,image/gif" class="hidden" />
+            <label class="btn btn-secondary btn-sm file-btn" for="post-video-file">🎬 Видео</label>
+            <input type="file" id="post-video-file" accept="video/*" class="hidden" />
+            <button type="submit" class="btn btn-primary btn-sm">Пост</button>
+          </div>
+
+          <div id="post-media-preview" class="media-preview hidden">
+            <div id="post-media-preview-content"></div>
+            <button type="button" id="post-media-clear" class="btn btn-danger-outline btn-sm">✕ Убрать</button>
+          </div>
+        </form>
+
+        <div id="posts-list" class="posts-list">
+          <div class="empty-state">Загрузка постов...</div>
+        </div>
+      </section>
+
+      <!-- ВКЛАДКА: ЕДИНЫЙ РАЗДЕЛ «ЧАТЫ» -->
+      <section id="tab-chats" class="tab-panel chats-panel">
+        <div class="chats-filter-bar" id="chats-filter-bar">
+          <button type="button" class="filter-pill active" data-filter="all">Все</button>
+          <button type="button" class="filter-pill" data-filter="dm">Личные</button>
+          <button type="button" class="filter-pill" data-filter="global">Общий чат</button>
+        </div>
+
+        <!-- Список чатов (сверху всегда «Избранное») -->
+        <div id="chats-list-view" class="chats-list-view">
+          <div id="chats-items" class="card chats-items"></div>
+        </div>
+
+        <!-- Активное окно выбранного чата (Общий / Избранное / Личный) -->
+        <div id="active-chat-view" class="active-chat-view hidden">
+          <div class="chat-view-topbar">
+            <button type="button" id="chat-back-btn" class="btn btn-secondary btn-sm">← Чаты</button>
+            <div id="active-chat-title" class="active-chat-title">Чат</div>
+          </div>
+
+          <div id="unified-messages" class="chat-messages"></div>
+
+          <div id="unified-media-preview" class="media-preview compact hidden">
+            <img id="unified-media-preview-img" src="" alt="Предпросмотр" />
+            <button type="button" id="unified-media-clear" class="btn btn-danger-outline btn-sm">✕</button>
+          </div>
+
+          <!-- Панель стикеров -->
+          <div id="sticker-picker" class="sticker-picker hidden"></div>
+
+          <form id="unified-chat-form" class="chat-input-bar" autocomplete="off">
+            <button type="button" id="sticker-toggle-btn" class="btn btn-secondary btn-attach" aria-label="Стикеры">😊</button>
+            <label class="btn btn-secondary btn-attach" for="unified-image-file" title="Прикрепить фото или GIF">📷</label>
+            <input type="file" id="unified-image-file" accept="image/*,image/gif" class="hidden" />
+            <input type="text" id="unified-chat-input" placeholder="Сообщение..." maxlength="2000" />
+            <button type="submit" class="btn btn-primary btn-send" aria-label="Отправить">➤</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- ВКЛАДКА: ДРУЗЬЯ / МОДЕРАЦИЯ -->
+      <section id="tab-friends" class="tab-panel">
+        <div class="panel-header">
+          <h2>Участники <span id="friends-count" class="count-pill">0</span></h2>
+          <p class="subtitle" id="friends-subtitle">Участники закрытого клуба Glodegram</p>
+        </div>
+        <div id="friends-list" class="friends-grid">
+          <div class="empty-state">Загрузка участников...</div>
+        </div>
+      </section>
+
+      <!-- ВКЛАДКА: ПРОФИЛЬ -->
+      <section id="tab-profile" class="tab-panel">
+        <div class="card profile-card">
+          <div class="profile-hero">
+            <div id="profile-avatar" class="avatar avatar-xxl">?</div>
+            <div class="profile-identity">
+              <div class="profile-name-row">
+                <h3 id="profile-nickname">Никнейм</h3>
+                <span id="profile-role-badge" class="hidden"></span>
+              </div>
+              <div id="profile-username" class="profile-username-text">@username</div>
+              <p id="profile-current-status" class="profile-status-text">В сети</p>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label for="profile-status-input">Статус</label>
+            <div class="status-presets" id="status-presets">
+              <button type="button" class="chip" data-status="В сети">В сети</button>
+              <button type="button" class="chip" data-status="Катаю в Black Russia">Катаю в Black Russia</button>
+              <button type="button" class="chip" data-status="Слушаю музыку">Слушаю музыку</button>
+              <button type="button" class="chip" data-status="Занят">Занят</button>
+            </div>
+            <div class="inline-form">
+              <input type="text" id="profile-status-input" placeholder="Свой статус..." maxlength="60" />
+              <button type="button" id="save-status-btn" class="btn btn-primary">Сохранить</button>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label>Цвет аватарки</label>
+            <div id="profile-color-picker" class="color-picker">
+              <button type="button" class="color-swatch" data-color="#5865F2" style="background: #5865F2;"></button>
+              <button type="button" class="color-swatch" data-color="#7c3aed" style="background: #7c3aed;"></button>
+              <button type="button" class="color-swatch" data-color="#ec4899" style="background: #ec4899;"></button>
+              <button type="button" class="color-swatch" data-color="#10b981" style="background: #10b981;"></button>
+              <button type="button" class="color-swatch" data-color="#f59e0b" style="background: #f59e0b;"></button>
+              <button type="button" class="color-swatch" data-color="#ef4444" style="background: #ef4444;"></button>
+            </div>
+          </div>
+
+          <div class="profile-actions">
+            <button type="button" id="profile-settings-btn" class="btn btn-secondary btn-block">⚙️ Настройки</button>
+            <button type="button" id="logout-btn" class="btn btn-danger-outline btn-block">Выйти из аккаунта</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ВКЛАДКА: НАСТРОЙКИ -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="panel-header">
+          <h2>Настройки</h2>
+          <p class="subtitle">Тема, аватарка, никнейм, @username и безопасность</p>
+        </div>
+
+        <div class="card profile-card">
+          <div class="profile-section">
+            <label>Тема оформления</label>
+            <div class="theme-switch-row">
+              <div>
+                <div class="settings-title">Оформление Glodegram</div>
+                <div class="subtitle">Переключение тёмной и светлой темы</div>
+              </div>
+              <button type="button" id="theme-toggle-btn" class="btn btn-secondary">🌙 Тёмная</button>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label>Фото аватарки (до 200px)</label>
+            <div class="avatar-upload-row">
+              <div id="settings-avatar-preview" class="avatar avatar-xl">?</div>
+              <div class="avatar-upload-actions">
+                <label class="btn btn-primary btn-sm file-btn" for="avatar-upload-input">📷 Загрузить</label>
+                <input type="file" id="avatar-upload-input" accept="image/*,image/gif" class="hidden" />
+                <button type="button" id="remove-avatar-btn" class="btn btn-danger-outline btn-sm">Удалить</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label for="settings-nickname-input">Никнейм (имя)</label>
+            <div class="inline-form">
+              <input type="text" id="settings-nickname-input" maxlength="24" />
+              <button type="button" id="save-nickname-btn" class="btn btn-primary">Обновить</button>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label for="settings-username-input">Уникальный юзернейм (@username)</label>
+            <div class="inline-form">
+              <input type="text" id="settings-username-input" maxlength="24" placeholder="@dimon" />
+              <button type="button" id="save-username-btn" class="btn btn-primary">Сохранить @</button>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label for="settings-status-input">Статус</label>
+            <div class="inline-form">
+              <input type="text" id="settings-status-input" maxlength="60" />
+              <button type="button" id="save-settings-status-btn" class="btn btn-secondary">Сохранить</button>
+            </div>
+          </div>
+
+          <div class="profile-section">
+            <label for="settings-new-password">Сменить пароль</label>
+            <div class="inline-form">
+              <input type="password" id="settings-new-password" maxlength="64" placeholder="Новый пароль" />
+              <button type="button" id="change-password-btn" class="btn btn-primary">Сменить</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
+    <div class="bottom-nav-wrap">
+      <nav class="glass-bottom-nav">
+        <button type="button" class="bottom-nav-item active" data-tab="feed">
+          <span class="nav-icon">🏠</span>
+          <span>Лента</span>
+        </button>
+        <button type="button" class="bottom-nav-item" data-tab="chats">
+          <span class="nav-icon">💬</span>
+          <span>Чаты</span>
+        </button>
+        <button type="button" class="bottom-nav-item" data-tab="friends">
+          <span class="nav-icon">👥</span>
+          <span>Друзья</span>
+        </button>
+        <button type="button" class="bottom-nav-item" data-tab="profile">
+          <span class="nav-icon">👤</span>
+          <span>Профиль</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА МОДЕРАЦИИ (МУТ / БАН) -->
+  <div id="mod-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 id="mod-modal-title">Модерация</h3>
+      <p id="mod-modal-user" class="subtitle"></p>
+
+      <div id="mute-duration-group" class="form-group">
+        <label for="mod-mute-duration">Длительность мута</label>
+        <select id="mod-mute-duration">
+          <option value="15m">15 минут</option>
+          <option value="1h">1 час</option>
+          <option value="24h">24 часа</option>
+          <option value="forever">Навсегда</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="mod-reason-input">Причина</label>
+        <input type="text" id="mod-reason-input" maxlength="200" placeholder="Укажите причину..." />
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="mod-cancel-btn" class="btn btn-secondary btn-sm">Отмена</button>
+        <button type="button" id="mod-confirm-btn" class="btn btn-primary btn-sm">Применить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА ПЕРЕСЫЛКИ (РЕПОСТ) -->
+  <div id="repost-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Переслать пост ↗️</h3>
+      <p class="subtitle" style="margin-bottom: 12px;">Выберите получателя:</p>
+      <div id="repost-targets" class="repost-targets"></div>
+      <div class="modal-actions">
+        <button type="button" id="repost-cancel-btn" class="btn btn-secondary btn-sm">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛКА СПИСКА ЛАЙКНУВШИХ -->
+  <div id="likes-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Понравилось ❤️</h3>
+      <div id="likes-modal-list" class="likes-modal-list"></div>
+      <div class="modal-actions">
+        <button type="button" id="likes-close-btn" class="btn btn-secondary btn-sm">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
