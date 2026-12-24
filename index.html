@@ -161,7 +161,7 @@
                 <div id="activeChatAvatar" class="avatar avatar-md"></div>
                 <div id="activeChatHeaderMeta" class="chat-topbar-meta">
                   <div id="activeChatTitle" class="chat-topbar-title">Чат</div>
-                  <div id="activeChatSub" class="chat-topbar-sub">в сети</div>
+                  <div id="activeChatSub" class="chat-topbar-sub">Не в сети</div>
                 </div>
                 <div id="activeChatActions" class="chat-header-actions"></div>
                 <button id="chatCallBtn" type="button" class="icon-btn" title="Аудиозвонок" aria-label="Аудиозвонок">📞</button>
@@ -205,12 +205,17 @@
         </div>
         <div class="card profile-card">
           <div class="profile-hero">
-            <div id="profileAvatar" class="avatar avatar-xxl"></div>
+            <div class="profile-avatar-col">
+              <div id="profileAvatar" class="avatar avatar-xxl profile-avatar-clickable" title="Нажмите, чтобы выбрать фото"></div>
+              <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" />
+              <button id="profileAvatarBtn" type="button" class="btn btn-secondary btn-sm">📷 Изменить фото</button>
+            </div>
             <div>
               <div class="profile-name-row">
                 <h3 id="profileNickname"></h3>
                 <span id="profileDevBadge" class="dev-badge hidden">👑 Разработчик</span>
               </div>
+              <div id="profileOnlineRow" class="online-status-row"></div>
               <p id="profileStatus" class="profile-status-text"></p>
             </div>
           </div>

@@ -28,8 +28,9 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
 const COLORS = ["#3390ec", "#5865F2", "#7c3aed", "#ec4899", "#10b981", "#f59e0b", "#ef4444"];
-const STATUS_PRESETS = ["в сети", "на связи", "занят", "не беспокоить", "в пути"];
+const STATUS_PRESETS = ["На связи", "Занят", "Не беспокоить", "В пути", "Кожу код"];
 const SESSION_KEY = "glodegram_v5_user_id";
+const ONLINE_THRESHOLD_MS = 45000;
 
 const state = {
   currentUser: null,
@@ -50,6 +51,7 @@ const state = {
   groupAvatarDataUrl: "",
   channelAvatarDataUrl: "",
   selectedColor: COLORS[0],
+  presenceTimer: null,
   voiceRecorder: null,
   voiceChunks: [],
   voiceTimer: null,
@@ -97,11 +99,103 @@ function escapeAttr(s = "") {
   return escapeHtml(s);
 }
 
+function getDateFromTs(ts) {
+  if (!ts) return null;
+  if (typeof ts.toDate === "function") return ts.toDate();
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function formatTime(ts) {
-  if (!ts) return "";
-  const d = ts?.toDate ? ts.toDate() : new Date(ts);
+  const d = getDateFromTs(ts);
+  if (!d) return "";
   return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
+
+/* ===== РЕАЛЬНЫЙ ОНЛАЙН-СТАТУС ===== */
+function isUserOnline(user) {
+  if (!user || user.offline) return false;
+  const lastSeenDate = getDateFromTs(user.lastSeen);
+  if (!lastSeenDate) return false;
+  return Date.now() - lastSeenDate.getTime() < ONLINE_THRESHOLD_MS;
+}
+
+function getOnlineStatusText(user) {
+  if (isUserOnline(user)) return "В сети";
+  const lastSeenTime = formatTime(user?.lastSeen);
+  return lastSeenTime ? `Был(а) в ${lastSeenTime}` : "Не в сети";
+}
+
+function renderOnlineStatusHTML(user, extraClass = "") {
+  const online = isUserOnline(user);
+  return `
+    <span class="online-status-row ${online ? "is-online" : ""} ${extraClass}">
+      <span class="online-dot"></span>
+      <span>${escapeHtml(getOnlineStatusText(user))}</span>
+    </span>
+  `;
+}
+
+async function touchPresence(offline = false) {
+  if (!state.currentUser) return;
+  try {
+    const payload = offline
+      ? { offline: true }
+      : { offline: false, lastSeen: serverTimestamp() };
+    await updateDoc(doc(db, "users", state.currentUser.id), payload);
+  } catch (err) {
+    console.error("Presence update error:", err);
+  }
+}
+
+function startPresenceLoop() {
+  stopPresenceLoop();
+  if (!state.currentUser) return;
+  if (!document.hidden) {
+    touchPresence(false);
+  }
+  state.presenceTimer = setInterval(() => {
+    if (state.currentUser && !document.hidden) {
+      touchPresence(false);
+    }
+  }, 25000);
+}
+
+function stopPresenceLoop() {
+  if (state.presenceTimer) {
+    clearInterval(state.presenceTimer);
+    state.presenceTimer = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!state.currentUser) return;
+  if (document.hidden) {
+    touchPresence(true);
+  } else {
+    touchPresence(false);
+  }
+});
+
+window.addEventListener("beforeunload", () => {
+  if (!state.currentUser) return;
+  updateDoc(doc(db, "users", state.currentUser.id), { offline: true }).catch(() => {});
+});
+
+setInterval(() => {
+  if (!state.currentUser) return;
+  renderFriends();
+  syncAuthUI();
+  if (state.hasSelectedRoom && state.activeRoom.type === "dm") {
+    const peerId = state.activeRoom.id.split("__").find((x) => x !== state.currentUser.id);
+    const peer = getUserById(peerId);
+    if (peer) {
+      const subEl = $("activeChatSub");
+      subEl.textContent = getOnlineStatusText(peer);
+      subEl.classList.toggle("is-online", isUserOnline(peer));
+    }
+  }
+}, 10000);
 
 function renderAvatarHTML(entity, sizeClass = "avatar-md") {
   const name = entity?.nickname || entity?.name || "?";
@@ -238,13 +332,19 @@ $("authForm").addEventListener("submit", async (e) => {
         setLoading(false);
         return;
       }
-      await updateDoc(ref, { color: state.selectedColor, lastSeen: serverTimestamp() });
+      await updateDoc(ref, {
+        color: state.selectedColor,
+        offline: false,
+        lastSeen: serverTimestamp(),
+      });
     } else {
       await setDoc(ref, {
         nickname,
         passHash,
         color: state.selectedColor,
-        status: "в сети",
+        status: "",
+        offline: false,
+        lastSeen: serverTimestamp(),
         createdAt: serverTimestamp(),
       });
     }
@@ -304,6 +404,8 @@ document.querySelectorAll(".dropdown-item[data-action]").forEach((item) => {
     if (action === "create-channel") openCreateChannelModal();
     if (action === "open-settings") openSettingsModal();
     if (action === "switch-account") {
+      touchPresence(true);
+      stopPresenceLoop();
       localStorage.removeItem(SESSION_KEY);
       state.currentUser = null;
       syncAuthUI();
@@ -315,7 +417,9 @@ document.querySelectorAll(".dropdown-item[data-action]").forEach((item) => {
   });
 });
 
-function logoutUser() {
+async function logoutUser() {
+  await touchPresence(true);
+  stopPresenceLoop();
   localStorage.removeItem(SESSION_KEY);
   state.currentUser = null;
   state.hasSelectedRoom = false;
@@ -330,6 +434,7 @@ $("profileLogoutBtn").addEventListener("click", logoutUser);
 function switchTab(tab) {
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
   document.querySelectorAll(".nav-item, .bottom-nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  touchPresence(false);
   if (tab === "chats") {
     renderChatRooms();
     $("chatEmptyPlaceholder").classList.toggle("hidden", state.hasSelectedRoom);
@@ -357,8 +462,10 @@ $("settingsForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!state.currentUser) return;
   await updateDoc(doc(db, "users", state.currentUser.id), {
-    status: $("settingsStatusInput").value.trim() || "в сети",
+    status: $("settingsStatusInput").value.trim(),
     color: state.selectedColor,
+    offline: false,
+    lastSeen: serverTimestamp(),
   });
   $("settingsModal").classList.add("hidden");
   showToast("Настройки сохранены", "success");
@@ -374,7 +481,11 @@ function renderStatusPresets() {
     b.textContent = st;
     b.onclick = async () => {
       if (!state.currentUser) return;
-      await updateDoc(doc(db, "users", state.currentUser.id), { status: st });
+      await updateDoc(doc(db, "users", state.currentUser.id), {
+        status: st,
+        offline: false,
+        lastSeen: serverTimestamp(),
+      });
       showToast("Статус обновлён", "success");
     };
     wrap.appendChild(b);
@@ -386,10 +497,45 @@ $("statusForm").addEventListener("submit", async (e) => {
   if (!state.currentUser) return;
   const status = $("statusInput").value.trim();
   if (!status) return;
-  await updateDoc(doc(db, "users", state.currentUser.id), { status });
+  await updateDoc(doc(db, "users", state.currentUser.id), {
+    status,
+    offline: false,
+    lastSeen: serverTimestamp(),
+  });
   $("statusInput").value = "";
   showToast("Статус сохранён", "success");
 });
+
+/* Смена аватарки прямо в Профиле */
+async function handleProfileAvatarChange(file) {
+  if (!file || !state.currentUser) return;
+  setLoading(true);
+  try {
+    const avatarDataUrl = await compressImageFile(file, 256, 0.82);
+    await updateDoc(doc(db, "users", state.currentUser.id), {
+      avatar: avatarDataUrl,
+      offline: false,
+      lastSeen: serverTimestamp(),
+    });
+    state.currentUser = { ...state.currentUser, avatar: avatarDataUrl };
+    syncAuthUI();
+    renderPosts();
+    renderFriends();
+    renderChatRooms();
+    renderRoomMessages();
+    showToast("Аватарка обновлена", "success");
+  } catch (err) {
+    console.error(err);
+    showToast("Не удалось обновить аватарку", "error");
+  } finally {
+    setLoading(false);
+    $("profileAvatarFile").value = "";
+  }
+}
+
+$("profileAvatarBtn").addEventListener("click", () => $("profileAvatarFile").click());
+$("profileAvatar").addEventListener("click", () => $("profileAvatarFile").click());
+$("profileAvatarFile").addEventListener("change", (e) => handleProfileAvatarChange(e.target.files?.[0]));
 
 /* ===== ЛЕНТА И РЕПОСТЫ ===== */
 function clearPostDraftImage() {
@@ -430,6 +576,7 @@ $("createPostForm").addEventListener("submit", async (e) => {
     comments: [],
     createdAt: serverTimestamp(),
   });
+  touchPresence(false);
   $("postText").value = "";
   clearPostDraftImage();
   showToast("Пост опубликован", "success");
@@ -547,6 +694,7 @@ $("postsList").addEventListener("submit", async (e) => {
   await updateDoc(doc(db, "posts", post.id), {
     comments: [...(post.comments || []), { authorId: state.currentUser.id, text, createdAt: Date.now() }],
   });
+  touchPresence(false);
   input.value = "";
 });
 
@@ -968,7 +1116,7 @@ function renderChatRooms() {
     state.users
       .filter((u) => u.id !== state.currentUser.id)
       .forEach((u) => {
-        rooms.push({ type: "dm", id: getDmId(state.currentUser.id, u.id), name: u.nickname, fallbackSub: u.status || "в сети", entity: u });
+        rooms.push({ type: "dm", id: getDmId(state.currentUser.id, u.id), name: u.nickname, fallbackSub: getOnlineStatusText(u), entity: u });
       });
   }
 
@@ -1048,6 +1196,7 @@ function subscribeActiveRoom() {
   const avatarEl = $("activeChatAvatar");
   const actionsEl = $("activeChatActions");
   metaEl.classList.remove("clickable-title");
+  subEl.classList.remove("is-online");
   metaEl.onclick = null;
   actionsEl.innerHTML = "";
 
@@ -1055,18 +1204,19 @@ function subscribeActiveRoom() {
   let channel = null;
 
   if (type === "global") {
-    avatarEl.innerHTML = renderAvatarHTML({ nickname: "О", color: "#3390ec" }, "avatar-md");
+    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ nickname: "О", color: "#3390ec" }, "avatar-md")}</div>`;
     titleEl.textContent = "Общий чат";
     subEl.textContent = `${state.users.length} участников`;
   } else if (type === "dm") {
     const peerId = id.split("__").find((x) => x !== state.currentUser?.id);
     const peer = getUserById(peerId);
-    avatarEl.innerHTML = renderAvatarHTML(peer || { nickname: "?", color: "#3390ec" }, "avatar-md");
+    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML(peer || { nickname: "?", color: "#3390ec" }, "avatar-md")}</div>`;
     titleEl.textContent = peer ? peer.nickname : "Личный чат";
-    subEl.textContent = peer?.status || "в сети";
+    subEl.textContent = peer ? getOnlineStatusText(peer) : "Не в сети";
+    subEl.classList.toggle("is-online", Boolean(peer && isUserOnline(peer)));
   } else if (type === "group") {
     const group = state.groups.find((g) => g.id === id);
-    avatarEl.innerHTML = renderAvatarHTML({ name: group?.name || "Г", avatar: group?.avatar, color: "#7c3aed" }, "avatar-md");
+    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ name: group?.name || "Г", avatar: group?.avatar, color: "#7c3aed" }, "avatar-md")}</div>`;
     titleEl.textContent = group?.name || "Группа";
     subEl.textContent = `${(group?.members || []).length} участников`;
     metaEl.classList.add("clickable-title");
@@ -1075,7 +1225,7 @@ function subscribeActiveRoom() {
     $("manageGroupBtn")?.addEventListener("click", () => openManageGroupModal(group));
   } else if (type === "channel") {
     channel = state.channels.find((c) => c.id === id);
-    avatarEl.innerHTML = renderAvatarHTML({ name: channel?.name || "К", avatar: channel?.avatar, color: "#ec4899" }, "avatar-md");
+    avatarEl.outerHTML = `<div id="activeChatAvatar">${renderAvatarHTML({ name: channel?.name || "К", avatar: channel?.avatar, color: "#ec4899" }, "avatar-md")}</div>`;
     titleEl.textContent = channel?.name || "Канал";
     subEl.textContent = `${(channel?.subscribers || []).length} подписчиков`;
     const isCreator = canPublishInChannel(channel);
@@ -1230,6 +1380,7 @@ async function sendChatMessage({ text = "", mediaUrl = "", audioUrl = "", circle
     comments: [],
     createdAt: serverTimestamp(),
   });
+  touchPresence(false);
 }
 
 $("chatComposer").addEventListener("submit", async (e) => {
@@ -1251,7 +1402,8 @@ function renderFriends() {
         ${renderAvatarHTML(u, "avatar-lg")}
         <div class="sidebar-user-info">
           <div class="sidebar-nickname">${escapeHtml(u.nickname)} ${isDeveloper(u) ? '<span class="dev-badge">👑</span>' : ""}</div>
-          <div class="sidebar-status">${escapeHtml(u.status || "в сети")}</div>
+          ${renderOnlineStatusHTML(u)}
+          <div class="sidebar-status">${escapeHtml(u.status || "")}</div>
         </div>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" data-dm-peer="${escapeAttr(u.id)}">Написать в ЛС</button>
@@ -1276,33 +1428,53 @@ function syncAuthUI() {
   $("appShell").classList.toggle("hidden", !loggedIn);
   $("bottomNav").classList.toggle("hidden", !loggedIn);
 
-  if (!loggedIn) return;
+  if (!loggedIn) {
+    stopPresenceLoop();
+    return;
+  }
+
   const u = state.currentUser;
   $("sidebarUserCard").innerHTML = `
     ${renderAvatarHTML(u, "avatar-md")}
     <div class="sidebar-user-info">
       <div class="sidebar-nickname">${escapeHtml(u.nickname)} ${isDeveloper(u) ? '<span class="dev-badge">👑</span>' : ""}</div>
-      <div class="sidebar-status">${escapeHtml(u.status || "в сети")}</div>
+      <div class="sidebar-status">${escapeHtml(getOnlineStatusText(u))}</div>
     </div>
   `;
   $("mobileUserMini").innerHTML = renderAvatarHTML(u, "avatar-sm");
   $("postAuthorAvatar").outerHTML = `<div id="postAuthorAvatar">${renderAvatarHTML(u, "avatar-md")}</div>`;
 
-  $("profileAvatar").outerHTML = `<div id="profileAvatar">${renderAvatarHTML(u, "avatar-xxl")}</div>`;
+  const profAv = $("profileAvatar");
+  profAv.className = "avatar avatar-xxl profile-avatar-clickable";
+  profAv.style.background = u.color || "#3390ec";
+  if (u.avatar) {
+    profAv.innerHTML = `<img src="${escapeAttr(u.avatar)}" alt="${escapeAttr(u.nickname)}" />`;
+  } else {
+    profAv.textContent = (u.nickname || "?").trim().charAt(0).toUpperCase();
+  }
+
   $("profileNickname").textContent = u.nickname;
   $("profileDevBadge").classList.toggle("hidden", !isDeveloper(u));
-  $("profileStatus").textContent = u.status || "в сети";
+  $("profileOnlineRow").innerHTML = renderOnlineStatusHTML(u);
+  $("profileStatus").textContent = u.status || "";
 }
 
 function startListeners() {
   onSnapshot(collection(db, "users"), (snap) => {
     state.users = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const savedId = localStorage.getItem(SESSION_KEY);
+    const prevId = state.currentUser?.id;
     state.currentUser = state.users.find((u) => u.id === savedId) || null;
+    if (state.currentUser && state.currentUser.id !== prevId) {
+      startPresenceLoop();
+    }
     syncAuthUI();
     renderFriends();
     renderChatRooms();
     renderPosts();
+    if (state.hasSelectedRoom && state.activeRoom.type === "dm") {
+      subscribeActiveRoom();
+    }
   });
 
   onSnapshot(query(collection(db, "posts"), orderBy("createdAt", "desc")), (snap) => {
