@@ -216,7 +216,6 @@ async function compressImageFile(file, maxSide = 480, quality = 0.78) {
         let currentMaxSide = maxSide;
         let dataUrl = canvas.toDataURL("image/jpeg", currentQuality);
 
-        // Гарантируем размер Base64 строго меньше 500 КБ для лимитов Firestore
         let guard = 0;
         while (estimateBase64Bytes(dataUrl) > MAX_AVATAR_BASE64_BYTES && guard < 8) {
           guard += 1;
@@ -432,6 +431,7 @@ function subscribeCoreData() {
       state.currentUser = {
         ...serverUser,
         avatar: serverUser.avatar || serverUser.avatarUrl || state.currentUser.avatar || "",
+        avatarUrl: serverUser.avatarUrl || serverUser.avatar || state.currentUser.avatarUrl || "",
       };
       cacheUserProfile(state.currentUser);
       renderUserUI();
@@ -559,6 +559,7 @@ function renderPosts() {
       const liked = likes.includes(me.id);
       const canDelete = p.authorId === me.id || me.isAdmin;
       const comments = Array.isArray(p.comments) ? p.comments : [];
+      const imgSrc = p.imageUrl || p.mediaUrl || "";
 
       return `
         <article class="post-card" data-post-id="${escapeHtml(p.id)}">
@@ -575,7 +576,7 @@ function renderPosts() {
             </div>
           </div>
 
-          ${p.imageUrl ? `<div class="post-media-wrap"><img src="${escapeHtml(p.imageUrl)}" alt="Фото поста" /></div>` : ""}
+          ${imgSrc ? `<div class="post-media-wrap"><img src="${escapeHtml(imgSrc)}" alt="Фото поста" /></div>` : ""}
 
           ${p.text ? `<div class="post-caption"><span class="post-caption-author">${escapeHtml(author.nickname || p.authorName)}</span>${escapeHtml(p.text)}</div>` : ""}
 
@@ -692,6 +693,7 @@ async function handleCreatePost(e) {
       authorColor: me.avatarColor || "#3b82f6",
       text,
       imageUrl: state.postDraftImage || "",
+      mediaUrl: state.postDraftImage || "",
       likes: [],
       comments: [],
       createdAt: serverTimestamp(),
@@ -876,10 +878,11 @@ function openChat(type, id) {
   const colRef = getMessagesCollectionRef(state.activeChat);
   if (!colRef) return;
 
+  // Подписываемся напрямую без where/orderBy, сортируем в JS
   state.messagesUnsub = onSnapshot(colRef, (snap) => {
-    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    docs.sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
-    state.activeMessages = docs;
+    const messages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    messages.sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+    state.activeMessages = messages;
     renderActiveMessages();
   });
 }
@@ -993,6 +996,10 @@ function renderActiveMessages() {
       const isMine = m.senderId === me.id;
       const sender = state.usersMap.get(m.senderId) || { nickname: m.senderName || "Пользователь", avatarColor: "#3b82f6" };
       const showMore = isMine || canDeleteMessage(m);
+      const mediaSrc = m.mediaUrl || m.imageUrl || "";
+      const audioSrc = m.audioUrl || "";
+      const circleSrc = m.circleUrl || m.videoUrl || "";
+
       return `
         <div class="chat-msg ${isMine ? "mine" : "other"}" data-msg-id="${escapeHtml(m.id)}">
           ${!isMine ? avatarHtml(sender, "avatar-sm") : ""}
@@ -1002,9 +1009,9 @@ function renderActiveMessages() {
               <span class="chat-time">${formatTime(m.createdAt)}${m.edited ? `<span class="chat-edited-tag">изменено</span>` : ""}</span>
             </div>
             ${m.text ? `<div class="chat-text">${escapeHtml(m.text)}</div>` : ""}
-            ${m.imageUrl ? `<img class="chat-media" src="${escapeHtml(m.imageUrl)}" alt="Фото" />` : ""}
-            ${m.audioUrl ? `<audio class="chat-audio" controls src="${escapeHtml(m.audioUrl)}"></audio>` : ""}
-            ${m.videoUrl ? `<video class="chat-circle-video" controls playsinline src="${escapeHtml(m.videoUrl)}"></video>` : ""}
+            ${mediaSrc ? `<img class="chat-media" src="${escapeHtml(mediaSrc)}" alt="Фото" />` : ""}
+            ${audioSrc ? `<audio class="chat-audio" controls src="${escapeHtml(audioSrc)}"></audio>` : ""}
+            ${circleSrc ? `<video class="chat-circle-video" controls playsinline src="${escapeHtml(circleSrc)}"></video>` : ""}
           </div>
           ${
             showMore
@@ -1131,6 +1138,9 @@ async function handleChatSend(e) {
     senderId: state.currentUser.id,
     senderName: state.currentUser.nickname,
     text,
+    mediaUrl: "",
+    audioUrl: "",
+    circleUrl: "",
     createdAt: serverTimestamp(),
   });
   $("chatInput").value = "";
@@ -1510,11 +1520,15 @@ function openRepostModal(postId) {
   targets.querySelectorAll("[data-repost-group]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const gid = btn.dataset.repostGroup;
+      const imgSrc = post.imageUrl || post.mediaUrl || "";
       await addDoc(collection(db, "groups", gid, "messages"), {
         senderId: state.currentUser.id,
         senderName: state.currentUser.nickname,
         text: `Пересланный пост: ${post.text || ""}`,
-        imageUrl: post.imageUrl || "",
+        mediaUrl: imgSrc,
+        imageUrl: imgSrc,
+        audioUrl: "",
+        circleUrl: "",
         createdAt: serverTimestamp(),
       });
       closeModal("repostModal");
@@ -1557,7 +1571,10 @@ async function toggleVoiceRecord() {
         await addDoc(colRef, {
           senderId: state.currentUser.id,
           senderName: state.currentUser.nickname,
+          text: "",
+          mediaUrl: "",
           audioUrl: dataUrl,
+          circleUrl: "",
           createdAt: serverTimestamp(),
         });
       }
@@ -1604,6 +1621,10 @@ async function startCircleRecord() {
         await addDoc(colRef, {
           senderId: state.currentUser.id,
           senderName: state.currentUser.nickname,
+          text: "",
+          mediaUrl: "",
+          audioUrl: "",
+          circleUrl: dataUrl,
           videoUrl: dataUrl,
           createdAt: serverTimestamp(),
         });
@@ -1732,7 +1753,11 @@ document.addEventListener("DOMContentLoaded", () => {
       await addDoc(colRef, {
         senderId: state.currentUser.id,
         senderName: state.currentUser.nickname,
+        text: "",
+        mediaUrl: dataUrl,
         imageUrl: dataUrl,
+        audioUrl: "",
+        circleUrl: "",
         createdAt: serverTimestamp(),
       });
     }
