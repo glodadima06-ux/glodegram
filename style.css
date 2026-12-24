@@ -384,34 +384,87 @@ textarea {
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px; }
 .empty-state { text-align: center; color: var(--text-muted); padding: 32px 16px; font-size: 14px; }
 
-/* ===== ЛЕНТА ===== */
-.create-post-card { margin-bottom: 20px; }
-.create-post-top { display: flex; gap: 12px; align-items: flex-start; }
-.create-post-bottom { display: flex; gap: 10px; margin-top: 12px; align-items: center; }
-.post-image-input { flex: 1; }
-
-.posts-list { display: flex; flex-direction: column; gap: 16px; }
-.post-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px; }
-.post-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.post-author { display: flex; align-items: center; gap: 12px; }
-.post-author-name { font-weight: 700; font-size: 15px; }
-.post-author-sub { font-size: 12px; color: var(--text-muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.post-text { font-size: 15px; white-space: pre-wrap; word-break: break-word; margin-bottom: 12px; }
-
-.repost-box {
-  background: #0e1621;
-  border-left: 3px solid var(--accent-1);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  font-size: 13.5px;
+/* ===== ЛЕНТА (Instagram / ВК стиль) ===== */
+.feed-container {
+  max-width: 540px;
+  margin: 0 auto;
+  width: 100%;
 }
 
-.post-media-wrap {
-  margin-bottom: 12px;
-  border-radius: 12px;
+.create-post-card { margin-bottom: 20px; }
+.create-post-top { display: flex; gap: 12px; align-items: flex-start; }
+.create-post-bottom {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.post-draft-preview {
+  position: relative;
+  margin-top: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border);
+  background: #0e1621;
+}
+
+.post-draft-preview img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+}
+
+.preview-remove-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(14, 22, 33, 0.85);
+  color: #fff;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.posts-list { display: flex; flex-direction: column; gap: 18px; }
+
+.post-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.post-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.post-author { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.post-author-meta { min-width: 0; }
+.post-author-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.post-author-name { font-weight: 700; font-size: 14.5px; }
+.post-author-handle { font-size: 13px; color: var(--text-muted); }
+.post-author-sub { font-size: 12px; color: var(--text-muted); }
+
+.post-media-wrap {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
   background: #0e1621;
 }
 
@@ -419,11 +472,18 @@ textarea {
 .post-media-wrap video {
   display: block;
   width: 100%;
-  max-height: 460px;
+  max-height: 540px;
   object-fit: cover;
+  border-radius: 0;
 }
 
-.post-actions { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.post-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px 6px;
+  flex-wrap: wrap;
+}
 
 .action-btn {
   display: inline-flex;
@@ -432,20 +492,100 @@ textarea {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-muted);
-  padding: 7px 12px;
+  padding: 6px 12px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
 }
 
+.action-btn:hover { background: var(--surface-hover); color: var(--text); }
 .action-btn.liked { color: #fb7185; border-color: rgba(244, 63, 94, 0.4); background: rgba(244, 63, 94, 0.12); }
 .action-btn.delete-btn { margin-left: auto; color: #f87171; }
 
-.comments-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
-.comments-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-.comment-item { background: #0e1621; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 9px 12px; font-size: 13.5px; }
-.comment-form { display: flex; gap: 8px; }
-.comment-form input { padding: 9px 12px; font-size: 14px; }
+.post-caption {
+  padding: 4px 14px 14px;
+  font-size: 14.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.post-caption-author {
+  font-weight: 700;
+  margin-right: 6px;
+}
+
+.repost-box {
+  margin: 0 14px 10px;
+  background: #0e1621;
+  border-left: 3px solid var(--accent-1);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.comments-section {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.comments-toggle-row {
+  padding-top: 8px;
+  margin-bottom: 6px;
+}
+
+.comments-toggle-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+
+.comments-toggle-btn:hover { color: var(--text); }
+
+.comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.comment-item {
+  background: #0e1621;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.comment-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.comment-form input {
+  padding: 8px 12px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+.comment-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent-1);
+  color: #fff;
+  font-size: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 
 /* ===== TELEGRAM WEB ЧАТЫ (#tab-chats) ===== */
 .chat-panel.active {

@@ -45,6 +45,8 @@ const state = {
   roomMessages: [],
   roomUnsub: null,
   repostPostId: null,
+  postImageDataUrl: "",
+  expandedComments: {},
   groupAvatarDataUrl: "",
   channelAvatarDataUrl: "",
   selectedColor: COLORS[0],
@@ -390,11 +392,34 @@ $("statusForm").addEventListener("submit", async (e) => {
 });
 
 /* ===== ЛЕНТА И РЕПОСТЫ ===== */
+function clearPostDraftImage() {
+  state.postImageDataUrl = "";
+  $("postImageFile").value = "";
+  $("postImagePreview").src = "";
+  $("postImagePreviewWrap").classList.add("hidden");
+}
+
+$("postImagePickBtn").addEventListener("click", () => $("postImageFile").click());
+$("postImageRemoveBtn").addEventListener("click", clearPostDraftImage);
+
+$("postImageFile").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  setLoading(true);
+  try {
+    state.postImageDataUrl = await compressImageFile(file, 800, 0.82);
+    $("postImagePreview").src = state.postImageDataUrl;
+    $("postImagePreviewWrap").classList.remove("hidden");
+  } finally {
+    setLoading(false);
+  }
+});
+
 $("createPostForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!state.currentUser) return;
   const text = $("postText").value.trim();
-  const imageUrl = $("postImageUrl").value.trim();
+  const imageUrl = state.postImageDataUrl || "";
   if (!text && !imageUrl) return;
 
   await addDoc(collection(db, "posts"), {
@@ -406,7 +431,7 @@ $("createPostForm").addEventListener("submit", async (e) => {
     createdAt: serverTimestamp(),
   });
   $("postText").value = "";
-  $("postImageUrl").value = "";
+  clearPostDraftImage();
   showToast("Пост опубликован", "success");
 });
 
@@ -419,41 +444,56 @@ function renderPosts() {
 
   list.innerHTML = state.posts.map((post) => {
     const author = getUserById(post.authorId) || { nickname: "Участник", color: "#3390ec" };
+    const handle = `@${(author.nickname || "user").toLowerCase().replace(/\s+/g, "_")}`;
     const liked = state.currentUser && (post.likes || []).includes(state.currentUser.id);
     const canDelete = state.currentUser && (post.authorId === state.currentUser.id || isDeveloper(state.currentUser));
+    const allComments = post.comments || [];
+    const isExpanded = Boolean(state.expandedComments[post.id]);
+    const visibleComments = isExpanded ? allComments : allComments.slice(-2);
+
     const repostHtml = post.repostFrom
       ? `<div class="repost-box">↗️ Репост из <strong>${escapeHtml(post.repostFrom.sourceName || "канала")}</strong>: ${escapeHtml(post.repostFrom.text || "")}</div>`
       : "";
 
-    const commentsHtml = (post.comments || []).map((c) => {
+    const commentsHtml = visibleComments.map((c) => {
       const cAuthor = getUserById(c.authorId) || { nickname: "Участник" };
       return `<div class="comment-item"><strong>${escapeHtml(cAuthor.nickname)}</strong>${isDeveloper(cAuthor) ? ' <span class="dev-badge">👑</span>' : ''}: ${escapeHtml(c.text)}</div>`;
     }).join("");
+
+    const toggleLabel = allComments.length > 2
+      ? (isExpanded ? "Свернуть комментарии" : `Показать все комментарии (${allComments.length})`)
+      : "";
 
     return `
       <article class="post-card" data-post-id="${escapeAttr(post.id)}">
         <div class="post-header">
           <div class="post-author">
             ${renderAvatarHTML(author, "avatar-md")}
-            <div>
-              <div class="post-author-name">${escapeHtml(author.nickname)} ${isDeveloper(author) ? '<span class="dev-badge">👑 Разработчик</span>' : ""}</div>
+            <div class="post-author-meta">
+              <div class="post-author-name-row">
+                <span class="post-author-name">${escapeHtml(author.nickname)}</span>
+                <span class="post-author-handle">${escapeHtml(handle)}</span>
+                ${isDeveloper(author) ? '<span class="dev-badge">👑 Разработчик</span>' : ""}
+              </div>
               <div class="post-author-sub">${formatTime(post.createdAt)}</div>
             </div>
           </div>
         </div>
         ${repostHtml}
-        ${post.text ? `<div class="post-text">${escapeHtml(post.text)}</div>` : ""}
         ${renderMediaHTML(post.imageUrl)}
         <div class="post-actions">
           <button type="button" class="action-btn ${liked ? "liked" : ""}" data-post-like="${escapeAttr(post.id)}">❤️ ${(post.likes || []).length}</button>
-          <button type="button" class="action-btn" data-post-repost="${escapeAttr(post.id)}">Переслать ↗️</button>
+          <button type="button" class="action-btn" data-post-comment-toggle="${escapeAttr(post.id)}">💬 ${allComments.length}</button>
+          <button type="button" class="action-btn" data-post-repost="${escapeAttr(post.id)}">↗️ Репост</button>
           ${canDelete ? `<button type="button" class="action-btn delete-btn" data-post-delete="${escapeAttr(post.id)}">Удалить</button>` : ""}
         </div>
+        ${post.text ? `<div class="post-caption"><span class="post-caption-author">${escapeHtml(author.nickname)}</span>${escapeHtml(post.text)}</div>` : ""}
         <div class="comments-section">
-          <div class="comments-list">${commentsHtml}</div>
-          <form class="comment-form" data-post-comment-form="${escapeAttr(post.id)}">
+          ${toggleLabel ? `<div class="comments-toggle-row"><button type="button" class="comments-toggle-btn" data-post-comments-expand="${escapeAttr(post.id)}">${escapeHtml(toggleLabel)}</button></div>` : ""}
+          ${commentsHtml ? `<div class="comments-list">${commentsHtml}</div>` : ""}
+          <form class="comment-form ${isExpanded ? "" : "hidden"}" data-post-comment-form="${escapeAttr(post.id)}">
             <input type="text" placeholder="Комментарий..." required />
-            <button type="submit" class="btn btn-secondary btn-sm">Отправить</button>
+            <button type="submit" class="comment-send-btn" title="Отправить" aria-label="Отправить">➤</button>
           </form>
         </div>
       </article>
@@ -464,6 +504,8 @@ function renderPosts() {
 $("postsList").addEventListener("click", async (e) => {
   if (!state.currentUser) return;
   const likeId = e.target.closest("[data-post-like]")?.dataset.postLike;
+  const commentToggleId = e.target.closest("[data-post-comment-toggle]")?.dataset.postCommentToggle;
+  const expandId = e.target.closest("[data-post-comments-expand]")?.dataset.postCommentsExpand;
   const repostId = e.target.closest("[data-post-repost]")?.dataset.postRepost;
   const delId = e.target.closest("[data-post-delete]")?.dataset.postDelete;
 
@@ -474,6 +516,16 @@ $("postsList").addEventListener("click", async (e) => {
     await updateDoc(doc(db, "posts", likeId), {
       likes: has ? arrayRemove(state.currentUser.id) : arrayUnion(state.currentUser.id),
     });
+  } else if (commentToggleId) {
+    state.expandedComments[commentToggleId] = !state.expandedComments[commentToggleId];
+    renderPosts();
+    const form = $("postsList").querySelector(`[data-post-comment-form="${commentToggleId}"]`);
+    if (form && !form.classList.contains("hidden")) {
+      form.querySelector("input")?.focus();
+    }
+  } else if (expandId) {
+    state.expandedComments[expandId] = !state.expandedComments[expandId];
+    renderPosts();
   } else if (repostId) {
     openRepostModal(repostId, "post");
   } else if (delId) {

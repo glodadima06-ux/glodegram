@@ -105,23 +105,30 @@
     <main class="main-content">
       <!-- ЛЕНТА -->
       <section id="tab-feed" class="tab-panel active">
-        <div class="panel-header">
-          <h2>Лента</h2>
-          <p class="subtitle">Посты участников и репосты из каналов</p>
+        <div class="feed-container">
+          <div class="panel-header">
+            <h2>Лента</h2>
+            <p class="subtitle">Посты участников и репосты из каналов</p>
+          </div>
+
+          <form id="createPostForm" class="card create-post-card">
+            <div class="create-post-top">
+              <div id="postAuthorAvatar" class="avatar avatar-md"></div>
+              <textarea id="postText" placeholder="Что нового?"></textarea>
+            </div>
+            <div id="postImagePreviewWrap" class="post-draft-preview hidden">
+              <img id="postImagePreview" alt="Предпросмотр фото поста" />
+              <button id="postImageRemoveBtn" type="button" class="preview-remove-btn" title="Убрать фото" aria-label="Убрать фото">✕</button>
+            </div>
+            <div class="create-post-bottom">
+              <input id="postImageFile" type="file" accept="image/*" class="hidden" />
+              <button id="postImagePickBtn" type="button" class="btn btn-secondary btn-sm">📎 Фото с устройства</button>
+              <button type="submit" class="btn btn-primary">Опубликовать</button>
+            </div>
+          </form>
+
+          <div id="postsList" class="posts-list"></div>
         </div>
-
-        <form id="createPostForm" class="card create-post-card">
-          <div class="create-post-top">
-            <div id="postAuthorAvatar" class="avatar avatar-md"></div>
-            <textarea id="postText" placeholder="Что нового?"></textarea>
-          </div>
-          <div class="create-post-bottom">
-            <input id="postImageUrl" type="url" class="post-image-input" placeholder="Ссылка на фото, GIF или видео (необязательно)" />
-            <button type="submit" class="btn btn-primary">Опубликовать</button>
-          </div>
-        </form>
-
-        <div id="postsList" class="posts-list"></div>
       </section>
 
       <!-- ЧАТЫ (Telegram Web стиль) -->
