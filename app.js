@@ -4,7 +4,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
   setDoc,
   addDoc,
   updateDoc,
@@ -33,6 +32,8 @@ const db = getFirestore(app);
 // CONSTANTS & STATE
 // ============================================================
 const SESSION_KEY = "glodegram_session_uid";
+const PROFILE_CACHE_KEY = "glodegram_profile_cache";
+const MAX_AVATAR_BASE64_BYTES = 500 * 1024;
 const AVATAR_COLORS = [
   "#3b82f6",
   "#10b981",
@@ -55,7 +56,7 @@ const state = {
   activeTab: "feed",
   chatFilter: "all",
   chatSearch: "",
-  activeChat: null, // { type: 'global' | 'dm' | 'group' | 'channel', id: string }
+  activeChat: null, // { type: 'dm' | 'group' | 'channel', id: string }
   messagesUnsub: null,
   activeMessages: [],
   editingMsg: null, // { id, text }
@@ -88,6 +89,7 @@ function escapeHtml(str = "") {
 
 function showToast(msg, type = "info") {
   const container = $("toastContainer");
+  if (!container) return;
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   el.textContent = msg;
@@ -96,7 +98,7 @@ function showToast(msg, type = "info") {
 }
 
 function setLoading(flag) {
-  $("loadingOverlay").classList.toggle("hidden", !flag);
+  $("loadingOverlay")?.classList.toggle("hidden", !flag);
 }
 
 function formatTime(ts) {
@@ -104,6 +106,17 @@ function formatTime(ts) {
   const d = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
+function toMillis(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts === "number") return ts;
+  if (typeof ts === "object" && typeof ts.seconds === "number") {
+    return ts.seconds * 1000 + Math.floor((ts.nanoseconds || 0) / 1e6);
+  }
+  const parsed = new Date(ts).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 function formatLastSeen(user) {
@@ -121,20 +134,43 @@ function isUserOnline(user) {
   return formatLastSeen(user) === "В сети";
 }
 
-function getDmRoomId(uidA, uidB) {
-  return [uidA, uidB].sort().join("__");
+function getDmId(id1, id2) {
+  return [id1, id2].sort().join("_");
 }
 
 function normalizeNickname(nick) {
   return String(nick || "").trim().toLowerCase().replace(/[^a-z0-9а-яё_-]/gi, "");
 }
 
+function getEntityAvatarSrc(entity) {
+  return entity?.avatar || entity?.avatarUrl || "";
+}
+
+function cacheUserProfile(user) {
+  if (!user?.id) return;
+  try {
+    const safeCache = {
+      id: user.id,
+      nickname: user.nickname || "",
+      username: user.username || user.id,
+      avatar: user.avatar || user.avatarUrl || "",
+      avatarUrl: user.avatarUrl || user.avatar || "",
+      avatarColor: user.avatarColor || "#3b82f6",
+      status: user.status || "",
+      isAdmin: Boolean(user.isAdmin),
+      blacklist: Array.isArray(user.blacklist) ? user.blacklist : [],
+    };
+    localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(safeCache));
+  } catch (_) {}
+}
+
 function avatarHtml(entity, sizeClass = "avatar-md") {
   const name = entity?.nickname || entity?.name || "G";
   const letter = escapeHtml(name.charAt(0).toUpperCase());
   const color = entity?.avatarColor || "#3b82f6";
-  if (entity?.avatarUrl) {
-    return `<div class="avatar ${sizeClass}" style="background:${color};"><img src="${escapeHtml(entity.avatarUrl)}" alt="${escapeHtml(name)}" /></div>`;
+  const src = getEntityAvatarSrc(entity);
+  if (src) {
+    return `<div class="avatar ${sizeClass}" style="background:${color};"><img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" /></div>`;
   }
   return `<div class="avatar ${sizeClass}" style="background:${color};">${letter}</div>`;
 }
@@ -143,11 +179,17 @@ function setAvatarElement(el, entity) {
   if (!el) return;
   const name = entity?.nickname || entity?.name || "G";
   el.style.background = entity?.avatarColor || "#3b82f6";
-  if (entity?.avatarUrl) {
-    el.innerHTML = `<img src="${escapeHtml(entity.avatarUrl)}" alt="${escapeHtml(name)}" />`;
+  const src = getEntityAvatarSrc(entity);
+  if (src) {
+    el.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" />`;
   } else {
     el.textContent = name.charAt(0).toUpperCase();
   }
+}
+
+function estimateBase64Bytes(dataUrl) {
+  const base64 = String(dataUrl || "").split(",")[1] || "";
+  return Math.ceil((base64.length * 3) / 4);
 }
 
 async function compressImageFile(file, maxSide = 480, quality = 0.78) {
@@ -169,7 +211,28 @@ async function compressImageFile(file, maxSide = 480, quality = 0.78) {
         canvas.height = height;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
+
+        let currentQuality = quality;
+        let currentMaxSide = maxSide;
+        let dataUrl = canvas.toDataURL("image/jpeg", currentQuality);
+
+        // Гарантируем размер Base64 строго меньше 500 КБ для лимитов Firestore
+        let guard = 0;
+        while (estimateBase64Bytes(dataUrl) > MAX_AVATAR_BASE64_BYTES && guard < 8) {
+          guard += 1;
+          if (currentQuality > 0.45) {
+            currentQuality = Math.max(0.45, Number((currentQuality - 0.12).toFixed(2)));
+          } else {
+            currentMaxSide = Math.max(128, Math.round(currentMaxSide * 0.75));
+            const ratio = Math.min(currentMaxSide / width, currentMaxSide / height, 1);
+            canvas.width = Math.max(1, Math.round(width * ratio));
+            canvas.height = Math.max(1, Math.round(height * ratio));
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          }
+          dataUrl = canvas.toDataURL("image/jpeg", currentQuality);
+        }
+
+        resolve(dataUrl);
       };
       img.onerror = reject;
       img.src = reader.result;
@@ -268,6 +331,7 @@ async function handleAuthSubmit(e) {
         username: uid,
         password: pass,
         avatarColor: state.authSelectedColor,
+        avatar: "",
         avatarUrl: "",
         status: "В сети",
         isAdmin: false,
@@ -280,6 +344,7 @@ async function handleAuthSubmit(e) {
     }
 
     localStorage.setItem(SESSION_KEY, uid);
+    cacheUserProfile(state.currentUser);
     enterApp();
   } catch (err) {
     console.error(err);
@@ -293,15 +358,25 @@ async function handleAuthSubmit(e) {
 async function restoreSession() {
   const uid = localStorage.getItem(SESSION_KEY);
   if (!uid) return;
+
+  try {
+    const cached = JSON.parse(localStorage.getItem(PROFILE_CACHE_KEY) || "null");
+    if (cached && cached.id === uid) {
+      state.currentUser = { ...cached };
+    }
+  } catch (_) {}
+
   setLoading(true);
   try {
     const snap = await getDoc(doc(db, "users", uid));
     if (snap.exists()) {
       state.currentUser = { id: uid, ...snap.data() };
+      cacheUserProfile(state.currentUser);
       await updateDoc(doc(db, "users", uid), { lastSeen: serverTimestamp() });
       enterApp();
     } else {
       localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(PROFILE_CACHE_KEY);
     }
   } catch (err) {
     console.error(err);
@@ -312,7 +387,9 @@ async function restoreSession() {
 
 function logout() {
   localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(PROFILE_CACHE_KEY);
   state.currentUser = null;
+  state.activeChat = null;
   if (state.messagesUnsub) {
     state.messagesUnsub();
     state.messagesUnsub = null;
@@ -351,11 +428,17 @@ function subscribeCoreData() {
     state.users = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     state.usersMap = new Map(state.users.map((u) => [u.id, u]));
     if (state.currentUser && state.usersMap.has(state.currentUser.id)) {
-      state.currentUser = state.usersMap.get(state.currentUser.id);
+      const serverUser = state.usersMap.get(state.currentUser.id);
+      state.currentUser = {
+        ...serverUser,
+        avatar: serverUser.avatar || serverUser.avatarUrl || state.currentUser.avatar || "",
+      };
+      cacheUserProfile(state.currentUser);
       renderUserUI();
     }
     renderFriends();
     renderChatRooms();
+    renderPosts();
     if (state.activeChat) updateActiveChatHeader();
   });
 
@@ -399,6 +482,46 @@ function renderUserUI() {
   $("profileOnlineRow").innerHTML = `<span class="online-dot"></span><span>В сети</span>`;
 }
 
+async function saveCurrentUserAvatar(dataUrl) {
+  const me = state.currentUser;
+  if (!me || !dataUrl) return;
+  if (estimateBase64Bytes(dataUrl) > MAX_AVATAR_BASE64_BYTES) {
+    showToast("Размер аватарки превышает 500 КБ", "error");
+    return;
+  }
+
+  setLoading(true);
+  try {
+    await updateDoc(doc(db, "users", me.id), {
+      avatar: dataUrl,
+      avatarUrl: dataUrl,
+    });
+    state.currentUser = {
+      ...me,
+      avatar: dataUrl,
+      avatarUrl: dataUrl,
+    };
+    state.usersMap.set(me.id, {
+      ...(state.usersMap.get(me.id) || {}),
+      ...state.currentUser,
+    });
+    cacheUserProfile(state.currentUser);
+    renderUserUI();
+    renderFriends();
+    renderChatRooms();
+    renderPosts();
+    if (state.activeChat) {
+      updateActiveChatHeader();
+      renderActiveMessages();
+    }
+    showToast("Аватарка обновлена", "success");
+  } catch (err) {
+    showToast("Ошибка сохранения аватарки: " + err.message, "error");
+  } finally {
+    setLoading(false);
+  }
+}
+
 // ============================================================
 // TABS
 // ============================================================
@@ -422,7 +545,7 @@ function switchTab(tab) {
 function renderPosts() {
   const list = $("postsList");
   const me = state.currentUser;
-  if (!me) return;
+  if (!me || !list) return;
 
   if (!state.posts.length) {
     list.innerHTML = `<div class="empty-state">Постов пока нет. Напишите первый!</div>`;
@@ -590,7 +713,7 @@ async function handleCreatePost(e) {
 function renderFriends() {
   const grid = $("friendsGrid");
   const me = state.currentUser;
-  if (!me) return;
+  if (!me || !grid) return;
   const others = state.users.filter((u) => u.id !== me.id);
   $("usersCountPill").textContent = others.length;
 
@@ -636,8 +759,11 @@ function renderFriends() {
 // CHAT ROOMS LIST
 // ============================================================
 function getMessagesCollectionRef(chat) {
-  if (chat.type === "global") return collection(db, "global_messages");
-  if (chat.type === "dm") return collection(db, "dm_rooms", getDmRoomId(state.currentUser.id, chat.id), "messages");
+  if (!chat || !state.currentUser) return null;
+  if (chat.type === "dm") {
+    const dmId = getDmId(state.currentUser.id, chat.id);
+    return collection(db, "dms", dmId, "messages");
+  }
   if (chat.type === "group") return collection(db, "groups", chat.id, "messages");
   if (chat.type === "channel") return collection(db, "channels", chat.id, "messages");
   return null;
@@ -646,21 +772,12 @@ function getMessagesCollectionRef(chat) {
 function renderChatRooms() {
   const list = $("chatRoomsList");
   const me = state.currentUser;
-  if (!me) return;
+  if (!me || !list) return;
 
   const q = state.chatSearch.trim().toLowerCase();
   const rooms = [];
 
-  // Общий чат
-  rooms.push({
-    type: "global",
-    id: "global",
-    name: "Общий чат",
-    sub: "Все пользователи Glodegram",
-    entity: { name: "О", avatarColor: "#475569" },
-  });
-
-  // ЛС
+  // Личные чаты (исключаем самого себя)
   state.users
     .filter((u) => u.id !== me.id)
     .forEach((u) => {
@@ -709,7 +826,6 @@ function renderChatRooms() {
     if (state.chatFilter === "dm" && r.type !== "dm") return false;
     if (state.chatFilter === "groups" && r.type !== "group") return false;
     if (state.chatFilter === "channels" && r.type !== "channel") return false;
-    if (state.chatFilter === "global" && r.type !== "global") return false;
     if (q && !r.name.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -742,6 +858,9 @@ function renderChatRooms() {
 }
 
 function openChat(type, id) {
+  if (!state.currentUser) return;
+  if (type === "dm" && id === state.currentUser.id) return;
+
   cancelEditMessage();
   hideMsgContextMenu();
   state.activeChat = { type, id };
@@ -755,8 +874,12 @@ function openChat(type, id) {
 
   if (state.messagesUnsub) state.messagesUnsub();
   const colRef = getMessagesCollectionRef(state.activeChat);
-  state.messagesUnsub = onSnapshot(query(colRef, orderBy("createdAt", "asc")), (snap) => {
-    state.activeMessages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  if (!colRef) return;
+
+  state.messagesUnsub = onSnapshot(colRef, (snap) => {
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    docs.sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+    state.activeMessages = docs;
     renderActiveMessages();
   });
 }
@@ -777,13 +900,6 @@ function updateActiveChatHeader() {
   subEl.classList.remove("is-online");
   composer.classList.remove("hidden");
   subBar.classList.add("hidden");
-
-  if (chat.type === "global") {
-    titleEl.textContent = "Общий чат";
-    subEl.textContent = `${state.users.length} пользователей`;
-    setAvatarElement(avatarEl, { name: "О", avatarColor: "#475569" });
-    return;
-  }
 
   if (chat.type === "dm") {
     const peer = state.usersMap.get(chat.id);
@@ -865,7 +981,7 @@ function canDeleteMessage(msg) {
 function renderActiveMessages() {
   const wrap = $("chatMessages");
   const me = state.currentUser;
-  if (!me) return;
+  if (!me || !wrap) return;
 
   if (!state.activeMessages.length) {
     wrap.innerHTML = `<div class="empty-state">Сообщений пока нет</div>`;
@@ -998,6 +1114,8 @@ async function handleChatSend(e) {
   if (!text) return;
 
   const colRef = getMessagesCollectionRef(state.activeChat);
+  if (!colRef) return;
+
   if (state.editingMsg) {
     await updateDoc(doc(colRef, state.editingMsg.id), {
       text,
@@ -1022,10 +1140,25 @@ async function handleChatSend(e) {
 // ============================================================
 // CHAT INFO / MANAGE MODAL (ЛС / КАНАЛ / ГРУППА)
 // ============================================================
+async function toggleUserBlacklist(targetId) {
+  const me = state.currentUser;
+  if (!me || !targetId || targetId === me.id) return;
+  const iBlocked = Array.isArray(me.blacklist) && me.blacklist.includes(targetId);
+  await updateDoc(doc(db, "users", me.id), {
+    blacklist: iBlocked ? arrayRemove(targetId) : arrayUnion(targetId),
+  });
+  const nextList = iBlocked
+    ? (me.blacklist || []).filter((id) => id !== targetId)
+    : Array.from(new Set([...(me.blacklist || []), targetId]));
+  state.currentUser = { ...me, blacklist: nextList };
+  cacheUserProfile(state.currentUser);
+  showToast(iBlocked ? "Пользователь разблокирован" : "Добавлен в чёрный список", "success");
+}
+
 function openChatInfoModal() {
   const chat = state.activeChat;
   const me = state.currentUser;
-  if (!chat || !me || chat.type === "global") return;
+  if (!chat || !me) return;
 
   const body = $("chatInfoBody");
   const titleEl = $("chatInfoTitle");
@@ -1034,6 +1167,7 @@ function openChatInfoModal() {
     const peer = state.usersMap.get(chat.id);
     if (!peer) return;
     titleEl.textContent = "Профиль собеседника";
+    const isSelf = peer.id === me.id;
     const iBlocked = Array.isArray(me.blacklist) && me.blacklist.includes(peer.id);
     body.innerHTML = `
       <div class="info-hero">
@@ -1046,15 +1180,16 @@ function openChatInfoModal() {
         </div>
         ${peer.status ? `<div class="info-hero-desc">${escapeHtml(peer.status)}</div>` : ""}
       </div>
-      <button id="toggleBlacklistBtn" type="button" class="btn ${iBlocked ? "btn-secondary" : "btn-danger-outline"} btn-block">
-        ${iBlocked ? "Разблокировать пользователя" : "Добавить в чёрный список"}
-      </button>
+      ${
+        !isSelf
+          ? `<button id="toggleBlacklistBtn" type="button" class="btn ${iBlocked ? "btn-secondary" : "btn-danger-outline"} btn-block">
+              ${iBlocked ? "Разблокировать пользователя" : "Добавить в чёрный список"}
+            </button>`
+          : ""
+      }
     `;
-    $("toggleBlacklistBtn").addEventListener("click", async () => {
-      await updateDoc(doc(db, "users", me.id), {
-        blacklist: iBlocked ? arrayRemove(peer.id) : arrayUnion(peer.id),
-      });
-      showToast(iBlocked ? "Пользователь разблокирован" : "Добавлен в чёрный список", "success");
+    $("toggleBlacklistBtn")?.addEventListener("click", async () => {
+      await toggleUserBlacklist(peer.id);
       closeModal("chatInfoModal");
     });
     openModal("chatInfoModal");
@@ -1153,7 +1288,9 @@ function openChatInfoModal() {
         };
         const file = $("editChannelAvatarFile").files?.[0];
         if (file) {
-          updates.avatarUrl = await compressImageFile(file, 360, 0.8);
+          const compressed = await compressImageFile(file, 256, 0.82);
+          updates.avatar = compressed;
+          updates.avatarUrl = compressed;
         }
         await updateDoc(doc(db, "channels", c.id), updates);
         showToast("Канал обновлён", "success");
@@ -1291,7 +1428,9 @@ function openChatInfoModal() {
         };
         const file = $("editGroupAvatarFile").files?.[0];
         if (file) {
-          updates.avatarUrl = await compressImageFile(file, 360, 0.8);
+          const compressed = await compressImageFile(file, 256, 0.82);
+          updates.avatar = compressed;
+          updates.avatarUrl = compressed;
         }
         await updateDoc(doc(db, "groups", g.id), updates);
         showToast("Группа обновлена", "success");
@@ -1360,10 +1499,18 @@ function openRepostModal(postId) {
   state.repostPostId = postId;
   $("repostPreview").textContent = post.text || "Фото-пост";
   const targets = $("repostTargets");
-  targets.innerHTML = `<button type="button" class="btn btn-secondary btn-block" data-repost-target="global">Общий чат</button>`;
-  targets.querySelectorAll("[data-repost-target]").forEach((btn) => {
+  const groupButtons = state.groups
+    .filter((g) => (g.members || []).includes(state.currentUser.id) || g.creatorId === state.currentUser.id || state.currentUser.isAdmin)
+    .map((g) => `<button type="button" class="btn btn-secondary btn-block" data-repost-group="${escapeHtml(g.id)}">Группа: ${escapeHtml(g.name || "Группа")}</button>`);
+
+  targets.innerHTML = groupButtons.length
+    ? groupButtons.join("")
+    : `<div class="subtitle">Нет доступных групп для пересылки</div>`;
+
+  targets.querySelectorAll("[data-repost-group]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await addDoc(collection(db, "global_messages"), {
+      const gid = btn.dataset.repostGroup;
+      await addDoc(collection(db, "groups", gid, "messages"), {
         senderId: state.currentUser.id,
         senderName: state.currentUser.nickname,
         text: `Пересланный пост: ${post.text || ""}`,
@@ -1371,7 +1518,7 @@ function openRepostModal(postId) {
         createdAt: serverTimestamp(),
       });
       closeModal("repostModal");
-      showToast("Пост переслан в общий чат", "success");
+      showToast("Пост переслан в группу", "success");
     });
   });
   openModal("repostModal");
@@ -1405,12 +1552,15 @@ async function toggleVoiceRecord() {
       state.mediaRecorder = null;
       const blob = new Blob(chunks, { type: "audio/webm" });
       const dataUrl = await blobToDataUrl(blob);
-      await addDoc(getMessagesCollectionRef(state.activeChat), {
-        senderId: state.currentUser.id,
-        senderName: state.currentUser.nickname,
-        audioUrl: dataUrl,
-        createdAt: serverTimestamp(),
-      });
+      const colRef = getMessagesCollectionRef(state.activeChat);
+      if (colRef) {
+        await addDoc(colRef, {
+          senderId: state.currentUser.id,
+          senderName: state.currentUser.nickname,
+          audioUrl: dataUrl,
+          createdAt: serverTimestamp(),
+        });
+      }
     };
     rec.start();
     state.recordTimer = setTimeout(() => {
@@ -1449,12 +1599,15 @@ async function startCircleRecord() {
       state.mediaRecorder = null;
       const blob = new Blob(chunks, { type: "video/webm" });
       const dataUrl = await blobToDataUrl(blob);
-      await addDoc(getMessagesCollectionRef(state.activeChat), {
-        senderId: state.currentUser.id,
-        senderName: state.currentUser.nickname,
-        videoUrl: dataUrl,
-        createdAt: serverTimestamp(),
-      });
+      const colRef = getMessagesCollectionRef(state.activeChat);
+      if (colRef) {
+        await addDoc(colRef, {
+          senderId: state.currentUser.id,
+          senderName: state.currentUser.nickname,
+          videoUrl: dataUrl,
+          createdAt: serverTimestamp(),
+        });
+      }
     };
     rec.start();
     state.recordTimer = setTimeout(() => {
@@ -1574,12 +1727,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const file = e.target.files?.[0];
     if (!file || !state.activeChat) return;
     const dataUrl = await compressImageFile(file, 800, 0.78);
-    await addDoc(getMessagesCollectionRef(state.activeChat), {
-      senderId: state.currentUser.id,
-      senderName: state.currentUser.nickname,
-      imageUrl: dataUrl,
-      createdAt: serverTimestamp(),
-    });
+    const colRef = getMessagesCollectionRef(state.activeChat);
+    if (colRef) {
+      await addDoc(colRef, {
+        senderId: state.currentUser.id,
+        senderName: state.currentUser.nickname,
+        imageUrl: dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    }
     e.target.value = "";
   });
 
@@ -1612,7 +1768,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("groupAvatarFile").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    state.groupDraftAvatar = await compressImageFile(file, 360, 0.8);
+    state.groupDraftAvatar = await compressImageFile(file, 256, 0.82);
     $("groupAvatarPreview").src = state.groupDraftAvatar;
     $("groupAvatarPreview").classList.remove("hidden");
   });
@@ -1625,6 +1781,7 @@ document.addEventListener("DOMContentLoaded", () => {
     await addDoc(collection(db, "groups"), {
       name,
       description,
+      avatar: state.groupDraftAvatar || "",
       avatarUrl: state.groupDraftAvatar || "",
       avatarColor: "#475569",
       creatorId: state.currentUser.id,
@@ -1643,7 +1800,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("channelAvatarFile").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    state.channelDraftAvatar = await compressImageFile(file, 360, 0.8);
+    state.channelDraftAvatar = await compressImageFile(file, 256, 0.82);
     $("channelAvatarPreview").src = state.channelDraftAvatar;
     $("channelAvatarPreview").classList.remove("hidden");
   });
@@ -1658,6 +1815,7 @@ document.addEventListener("DOMContentLoaded", () => {
       name,
       description,
       type,
+      avatar: state.channelDraftAvatar || "",
       avatarUrl: state.channelDraftAvatar || "",
       avatarColor: "#3b82f6",
       creatorId: state.currentUser.id,
@@ -1692,9 +1850,16 @@ document.addEventListener("DOMContentLoaded", () => {
   $("profileAvatarFile").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = await compressImageFile(file, 360, 0.8);
-    await updateDoc(doc(db, "users", state.currentUser.id), { avatarUrl: url });
-    showToast("Аватарка обновлена", "success");
+    const dataUrl = await compressImageFile(file, 256, 0.82);
+    await saveCurrentUserAvatar(dataUrl);
+    e.target.value = "";
+  });
+  $("settingsAvatarFile")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const dataUrl = await compressImageFile(file, 256, 0.82);
+    await saveCurrentUserAvatar(dataUrl);
+    e.target.value = "";
   });
   $("profileLogoutBtn").addEventListener("click", logout);
 
