@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Glodegram v5</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -12,21 +12,18 @@
     <div class="auth-card">
       <div class="auth-logo">
         <div class="logo-badge">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"></circle>
-            <path d="M3.6 9h16.8"></path>
-            <path d="M3.6 15h16.8"></path>
-            <path d="M12 3a14 14 0 0 0 0 18"></path>
-            <path d="M12 3a14 14 0 0 1 0 18"></path>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2L11 13"></path>
+            <path d="M22 2L15 22L11 13L2 9L22 2Z"></path>
           </svg>
         </div>
-        <h1>Glodegram</h1>
-        <p>Закрытая соцсеть · v5</p>
+        <h1>Glodegram v5</h1>
+        <p>Мессенджер, лента и каналы</p>
       </div>
 
       <div class="avatar-preview-wrap">
-        <div id="authAvatarPreview" class="avatar avatar-xl" style="background: #2f81f7;">G</div>
-        <span class="avatar-preview-hint">Предпросмотр аватарки</span>
+        <div id="authAvatarPreview" class="avatar avatar-xl" style="background:#3b82f6;">G</div>
+        <span class="avatar-preview-hint">Цвет вашей аватарки</span>
       </div>
 
       <div id="authError" class="error-banner hidden"></div>
@@ -34,128 +31,99 @@
       <form id="authForm">
         <div class="form-group">
           <label for="authNickname">Никнейм</label>
-          <input id="authNickname" type="text" maxlength="24" placeholder="Например, Alex" required />
+          <input id="authNickname" type="text" maxlength="32" placeholder="Например, dmitriy" required autocomplete="username" />
         </div>
         <div class="form-group">
           <label for="authPassword">Пароль</label>
-          <input id="authPassword" type="password" minlength="4" placeholder="Минимум 4 символа" required />
+          <input id="authPassword" type="password" minlength="4" placeholder="Минимум 4 символа" required autocomplete="current-password" />
         </div>
         <div class="form-group">
-          <label>Цвет аватарки</label>
+          <label>Выберите цвет</label>
           <div id="authColorPicker" class="color-picker"></div>
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Войти / Создать аккаунт</button>
+        <button type="submit" class="btn btn-primary btn-block">Войти / Зарегистрироваться</button>
       </form>
-
-      <p class="auth-hint">Если аккаунт с таким никнеймом уже есть — войдёте в него. Если нет — создастся новый.</p>
+      <p class="auth-hint">Если никнейм свободен, аккаунт создастся автоматически.</p>
     </div>
   </section>
 
-  <!-- Основной интерфейс -->
+  <!-- Мобильная шапка -->
+  <header class="mobile-header">
+    <div class="brand-menu-wrap">
+      <button id="mobileBrandMenuBtn" type="button" class="brand-trigger" aria-label="Меню">
+        <div class="logo-badge small">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2L11 13"></path>
+            <path d="M22 2L15 22L11 13L2 9L22 2Z"></path>
+          </svg>
+        </div>
+        <span class="brand-title">Glodegram</span>
+      </button>
+      <div id="mobileBrandDropdown" class="brand-dropdown hidden">
+        <button type="button" class="dropdown-item" data-action="create-group">Создать группу</button>
+        <button type="button" class="dropdown-item" data-action="create-channel">Создать канал</button>
+        <button type="button" class="dropdown-item" data-action="open-settings">Настройки</button>
+        <div class="dropdown-divider"></div>
+        <button type="button" class="dropdown-item" data-action="switch-account">Сменить аккаунт</button>
+        <button type="button" class="dropdown-item danger" data-action="logout">Выйти</button>
+      </div>
+    </div>
+    <div id="mobileUserMini"></div>
+  </header>
+
+  <!-- Основное приложение -->
   <div id="appShell" class="app-shell hidden">
-    <!-- Боковое меню (десктоп) -->
+    <!-- Боковая панель (десктоп) -->
     <aside class="sidebar">
       <div class="brand-menu-wrap">
-        <button id="brandMenuBtn" type="button" class="brand-trigger" aria-expanded="false">
-          <span class="logo-badge small">
+        <button id="brandMenuBtn" type="button" class="brand-trigger">
+          <div class="logo-badge small">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M3.6 9h16.8"></path>
-              <path d="M3.6 15h16.8"></path>
-              <path d="M12 3a14 14 0 0 0 0 18"></path>
-              <path d="M12 3a14 14 0 0 1 0 18"></path>
+              <path d="M22 2L11 13"></path>
+              <path d="M22 2L15 22L11 13L2 9L22 2Z"></path>
             </svg>
-          </span>
+          </div>
           <span class="brand-title">Glodegram</span>
-          <span class="brand-caret">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m6 9 6 6 6-6"></path>
-            </svg>
-          </span>
+          <span class="brand-caret">▾</span>
         </button>
         <div id="brandDropdown" class="brand-dropdown hidden">
-          <button type="button" class="dropdown-item" data-action="create-group">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-            <span>Создать группу</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="create-channel">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3 11 18-5v12L3 13v-2z"></path>
-              <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
-            </svg>
-            <span>Создать канал</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="open-settings">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>Настройки</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="switch-account">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M17 2l4 4-4 4"></path>
-              <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-              <path d="M7 22l-4-4 4-4"></path>
-              <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-            </svg>
-            <span>Сменить аккаунт</span>
-          </button>
+          <button type="button" class="dropdown-item" data-action="create-group">Создать группу</button>
+          <button type="button" class="dropdown-item" data-action="create-channel">Создать канал</button>
+          <button type="button" class="dropdown-item" data-action="open-settings">Настройки</button>
           <div class="dropdown-divider"></div>
-          <button type="button" class="dropdown-item danger" data-action="logout">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-              <polyline points="16 17 21 12 16 7"></polyline>
-              <line x1="21" y1="12" x2="9" y2="12"></line>
-            </svg>
-            <span>Выйти</span>
-          </button>
+          <button type="button" class="dropdown-item" data-action="switch-account">Сменить аккаунт</button>
+          <button type="button" class="dropdown-item danger" data-action="logout">Выйти</button>
         </div>
       </div>
 
       <nav class="nav-list">
         <button type="button" class="nav-item active" data-tab="feed">
-          <span class="nav-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-              <line x1="7" y1="9" x2="17" y2="9"></line>
-              <line x1="7" y1="13" x2="17" y2="13"></line>
-              <line x1="7" y1="17" x2="13" y2="17"></line>
-            </svg>
-          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+          </svg>
           <span>Лента</span>
         </button>
         <button type="button" class="nav-item" data-tab="chats">
-          <span class="nav-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-            </svg>
-          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
           <span>Чаты</span>
         </button>
         <button type="button" class="nav-item" data-tab="friends">
-          <span class="nav-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
           <span>Люди</span>
         </button>
         <button type="button" class="nav-item" data-tab="profile">
-          <span class="nav-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
           <span>Профиль</span>
         </button>
       </nav>
@@ -163,76 +131,9 @@
       <div id="sidebarUserCard" class="sidebar-user-card"></div>
     </aside>
 
-    <!-- Мобильная шапка -->
-    <header class="mobile-header">
-      <div class="brand-menu-wrap">
-        <button id="mobileBrandMenuBtn" type="button" class="brand-trigger compact" aria-expanded="false">
-          <span class="logo-badge small">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M3.6 9h16.8"></path>
-              <path d="M3.6 15h16.8"></path>
-              <path d="M12 3a14 14 0 0 0 0 18"></path>
-              <path d="M12 3a14 14 0 0 1 0 18"></path>
-            </svg>
-          </span>
-          <span class="brand-title">Glodegram</span>
-          <span class="brand-caret">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m6 9 6 6 6-6"></path>
-            </svg>
-          </span>
-        </button>
-        <div id="mobileBrandDropdown" class="brand-dropdown hidden">
-          <button type="button" class="dropdown-item" data-action="create-group">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-            <span>Создать группу</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="create-channel">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3 11 18-5v12L3 13v-2z"></path>
-              <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path>
-            </svg>
-            <span>Создать канал</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="open-settings">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-            <span>Настройки</span>
-          </button>
-          <button type="button" class="dropdown-item" data-action="switch-account">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M17 2l4 4-4 4"></path>
-              <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-              <path d="M7 22l-4-4 4-4"></path>
-              <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-            </svg>
-            <span>Сменить аккаунт</span>
-          </button>
-          <div class="dropdown-divider"></div>
-          <button type="button" class="dropdown-item danger" data-action="logout">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-              <polyline points="16 17 21 12 16 7"></polyline>
-              <line x1="21" y1="12" x2="9" y2="12"></line>
-            </svg>
-            <span>Выйти</span>
-          </button>
-        </div>
-      </div>
-      <div id="mobileUserMini"></div>
-    </header>
-
     <!-- Контент -->
     <main class="main-content">
-      <!-- ЛЕНТА -->
+      <!-- Вкладка: Лента -->
       <section id="tab-feed" class="tab-panel active">
         <div class="feed-container">
           <div class="panel-header">
@@ -241,27 +142,19 @@
 
           <form id="createPostForm" class="card create-post-card">
             <div class="create-post-top">
-              <div id="postAuthorAvatar" class="avatar avatar-md"></div>
-              <textarea id="postText" placeholder="Что нового?"></textarea>
+              <div id="postAuthorAvatar" class="avatar avatar-md avatar-clickable">G</div>
+              <textarea id="postText" maxlength="1000" placeholder="Что нового?"></textarea>
             </div>
             <div id="postImagePreviewWrap" class="post-draft-preview hidden">
-              <img id="postImagePreview" alt="Предпросмотр фото поста" />
-              <button id="postImageRemoveBtn" type="button" class="preview-remove-btn" title="Убрать фото" aria-label="Убрать фото">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
+              <img id="postImagePreview" alt="Предпросмотр фото" />
+              <button id="postImageRemoveBtn" type="button" class="preview-remove-btn" aria-label="Убрать фото">✕</button>
             </div>
             <div class="create-post-bottom">
-              <input id="postImageFile" type="file" accept="image/*" class="hidden" />
-              <button id="postImagePickBtn" type="button" class="btn btn-secondary btn-sm">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
-                </svg>
-                <span>Фото с устройства</span>
-              </button>
-              <button type="submit" class="btn btn-primary">Опубликовать</button>
+              <div>
+                <input id="postImageFile" type="file" accept="image/*" class="hidden" />
+                <button id="postImagePickBtn" type="button" class="btn btn-secondary btn-sm">Фото</button>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Опубликовать</button>
             </div>
           </form>
 
@@ -269,18 +162,17 @@
         </div>
       </section>
 
-      <!-- ЧАТЫ -->
+      <!-- Вкладка: Чаты -->
       <section id="tab-chats" class="tab-panel chat-panel">
         <div class="chat-layout">
           <aside class="chat-sidebar">
             <div class="chat-sidebar-top">
-              <input id="chatSearchInput" type="search" class="chat-search-input" placeholder="Поиск по чатам..." autocomplete="off" />
+              <input id="chatSearchInput" type="search" placeholder="Поиск чатов, групп, каналов..." />
               <div id="chatFilters" class="filter-bar">
                 <button type="button" class="chip active" data-filter="all">Все</button>
                 <button type="button" class="chip" data-filter="dm">Личные</button>
                 <button type="button" class="chip" data-filter="groups">Группы</button>
                 <button type="button" class="chip" data-filter="channels">Каналы</button>
-                <button type="button" class="chip" data-filter="global">Общий</button>
               </div>
             </div>
             <div id="chatRoomsList" class="chat-rooms-list"></div>
@@ -288,28 +180,30 @@
 
           <div class="chat-stage">
             <div id="chatEmptyPlaceholder" class="chat-empty-placeholder">
-              <div class="chat-empty-badge">Выберите, кому хотели бы написать</div>
+              <div class="chat-empty-badge">Выберите чат, чтобы начать общение</div>
             </div>
 
             <div id="chatActiveView" class="chat-active-view hidden">
-              <header class="chat-topbar chat-header-bar">
-                <button id="chatBackBtn" type="button" class="icon-btn chat-back-btn" aria-label="Назад к чатам">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="19" y1="12" x2="5" y2="12"></line>
-                    <polyline points="12 19 5 12 12 5"></polyline>
+              <header class="chat-topbar">
+                <button id="chatBackBtn" type="button" class="icon-btn chat-back-btn" aria-label="Назад">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
                   </svg>
                 </button>
-                <div id="chatHeaderTrigger" class="chat-header-trigger" role="button" tabindex="0" title="Информация и управление">
-                  <div id="activeChatAvatar" class="avatar avatar-md"></div>
-                  <div id="activeChatHeaderMeta" class="chat-topbar-meta">
-                    <div id="activeChatTitle" class="chat-topbar-title">Чат</div>
-                    <div id="activeChatSub" class="chat-topbar-sub">Не в сети</div>
-                  </div>
+                <div id="activeChatAvatar" class="avatar avatar-sm avatar-clickable">G</div>
+                <div id="chatHeaderTrigger" class="chat-header-trigger">
+                  <div id="activeChatTitle" class="chat-topbar-title">Чат</div>
+                  <div id="activeChatSub" class="chat-topbar-sub">В сети</div>
                 </div>
-                <div id="activeChatActions" class="chat-header-actions"></div>
                 <button id="chatCallBtn" type="button" class="icon-btn" title="Аудиозвонок" aria-label="Аудиозвонок">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                  </svg>
+                </button>
+                <button id="chatVideoCallBtn" type="button" class="icon-btn" title="Видеозвонок" aria-label="Видеозвонок">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="23 7 16 12 23 17 23 7"></polygon>
+                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
                   </svg>
                 </button>
               </header>
@@ -318,33 +212,34 @@
 
               <div id="chatEditBar" class="chat-edit-bar hidden">
                 <div class="chat-edit-bar-info">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 20h9"></path>
-                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                  </svg>
                   <div class="chat-edit-bar-texts">
-                    <span class="chat-edit-bar-title">Редактирование сообщения</span>
+                    <span class="chat-edit-bar-title">Редактирование</span>
                     <span id="chatEditBarPreview" class="chat-edit-bar-preview"></span>
                   </div>
                 </div>
-                <button id="chatEditCancelBtn" type="button" class="icon-btn" title="Отменить редактирование" aria-label="Отменить редактирование">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                  </svg>
-                </button>
+                <button id="chatEditCancelBtn" type="button" class="icon-btn" aria-label="Отменить">✕</button>
               </div>
 
+              <div id="emojiPicker" class="emoji-picker hidden"></div>
+
               <form id="chatComposer" class="chat-composer">
+                <button id="emojiToggleBtn" type="button" class="icon-btn" title="Эмодзи" aria-label="Эмодзи">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                    <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                    <line x1="15" y1="9" x2="15.01" y2="9"></line>
+                  </svg>
+                </button>
                 <input id="chatPhotoFile" type="file" accept="image/*" class="hidden" />
-                <button id="chatAttachBtn" type="button" class="icon-btn" title="Прикрепить фото" aria-label="Прикрепить фото">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <button id="chatAttachBtn" type="button" class="icon-btn" title="Фото" aria-label="Прикрепить фото">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
                   </svg>
                 </button>
-                <input id="chatInput" type="text" placeholder="Написать сообщение..." autocomplete="off" />
+                <input id="chatInput" type="text" placeholder="Сообщение..." autocomplete="off" />
                 <div id="chatMediaActions" class="chat-media-actions">
-                  <button id="chatVoiceBtn" type="button" class="icon-btn" title="Голосовое (до 15 сек)" aria-label="Голосовое сообщение">
+                  <button id="chatVoiceBtn" type="button" class="icon-btn" title="Голосовое сообщение" aria-label="Голосовое">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
                       <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -352,14 +247,14 @@
                       <line x1="8" y1="23" x2="16" y2="23"></line>
                     </svg>
                   </button>
-                  <button id="chatCircleBtn" type="button" class="icon-btn" title="Видеокружок (до 6 сек)" aria-label="Видеокружок">
+                  <button id="chatCircleBtn" type="button" class="icon-btn" title="Видеокружок" aria-label="Видеокружок">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="9"></circle>
                       <circle cx="12" cy="12" r="3"></circle>
                     </svg>
                   </button>
                 </div>
-                <button id="chatSendBtn" type="submit" class="btn-send hidden" title="Отправить" aria-label="Отправить">
+                <button id="chatSendBtn" type="submit" class="btn-send hidden" aria-label="Отправить">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="22" y1="2" x2="11" y2="13"></line>
                     <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
@@ -367,24 +262,24 @@
                 </button>
               </form>
 
-              <div id="channelSubscriberBar" class="channel-sub-bar hidden">
-                <span class="subtitle">Публиковать в канале может только создатель и Разработчик</span>
-                <button id="channelSubscribeBtn" type="button" class="btn btn-primary btn-sm">Подписаться</button>
+              <div id="channelSubscriberBar" class="channel-sub-bar channel-sub-bar-centered hidden">
+                <button id="channelSubscribeBtn" type="button" class="btn btn-channel-sub">Подписаться</button>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ЛЮДИ -->
+      <!-- Вкладка: Люди -->
       <section id="tab-friends" class="tab-panel">
         <div class="panel-header">
-          <h2>Люди <span id="usersCountPill" class="count-pill">0</span></h2>
+          <h2>Люди</h2>
+          <span id="usersCountPill" class="count-pill">0</span>
         </div>
         <div id="friendsGrid" class="friends-grid"></div>
       </section>
 
-      <!-- ПРОФИЛЬ -->
+      <!-- Вкладка: Профиль -->
       <section id="tab-profile" class="tab-panel">
         <div class="panel-header">
           <h2>Профиль</h2>
@@ -392,37 +287,44 @@
         <div class="card profile-card">
           <div class="profile-hero">
             <div class="profile-avatar-col">
-              <div id="profileAvatar" class="avatar avatar-xxl profile-avatar-clickable" title="Нажмите, чтобы выбрать фото"></div>
+              <div id="profileAvatar" class="avatar avatar-xxl avatar-clickable">G</div>
               <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" />
-              <button id="profileAvatarBtn" type="button" class="btn btn-secondary btn-sm">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                  <circle cx="12" cy="13" r="4"></circle>
-                </svg>
-                <span>Изменить фото</span>
-              </button>
+              <button id="profileAvatarBtn" type="button" class="btn btn-secondary btn-sm">Сменить фото</button>
             </div>
             <div>
               <div class="profile-name-row">
-                <h3 id="profileNickname"></h3>
+                <h3 id="profileNickname">Пользователь</h3>
                 <span id="profileDevBadge" class="dev-badge hidden">Разработчик</span>
               </div>
-              <div id="profileOnlineRow" class="online-status-row"></div>
-              <p id="profileStatus" class="profile-status-text"></p>
+              <div id="profileUsernameLabel" class="subtitle">@user</div>
+              <div id="profileOnlineRow" class="online-status-row is-online">
+                <span class="online-dot"></span>
+                <span>В сети</span>
+              </div>
+              <div id="profileStatus" class="subtitle" style="margin-top:4px;"></div>
             </div>
           </div>
 
           <div class="profile-section">
-            <label>Быстрый статус</label>
+            <label>Отображаемое имя и @username</label>
+            <form id="identityForm" class="modal-body-stack">
+              <input id="displayNameInput" type="text" maxlength="40" placeholder="Отображаемое имя" required />
+              <input id="usernameInput" type="text" maxlength="32" placeholder="username (латиница, цифры, _)" required />
+              <button type="submit" class="btn btn-primary btn-sm">Сохранить имя и @username</button>
+            </form>
+          </div>
+
+          <div class="profile-section">
+            <label>Статус</label>
             <div id="statusPresets" class="status-presets"></div>
             <form id="statusForm" class="inline-form">
-              <input id="statusInput" type="text" maxlength="80" placeholder="Свой статус..." />
-              <button type="submit" class="btn btn-secondary">Сохранить</button>
+              <input id="statusInput" type="text" maxlength="80" placeholder="Ваш статус..." />
+              <button type="submit" class="btn btn-secondary btn-sm">Сохранить</button>
             </form>
           </div>
 
           <div class="profile-actions">
-            <button id="profileLogoutBtn" type="button" class="btn btn-danger-outline">Выйти из аккаунта</button>
+            <button id="profileLogoutBtn" type="button" class="btn btn-danger-outline btn-block">Выйти из аккаунта</button>
           </div>
         </div>
       </section>
@@ -432,38 +334,34 @@
   <!-- Нижняя навигация (мобильная) -->
   <nav id="bottomNav" class="bottom-nav hidden">
     <button type="button" class="bottom-nav-item active" data-tab="feed">
-      <span class="nav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-          <line x1="7" y1="9" x2="17" y2="9"></line>
-          <line x1="7" y1="13" x2="17" y2="13"></line>
-          <line x1="7" y1="17" x2="13" y2="17"></line>
+      <span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"></path>
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
         </svg>
       </span>
       <span>Лента</span>
     </button>
     <button type="button" class="bottom-nav-item" data-tab="chats">
-      <span class="nav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
         </svg>
       </span>
       <span>Чаты</span>
     </button>
     <button type="button" class="bottom-nav-item" data-tab="friends">
-      <span class="nav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+      <span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
           <circle cx="9" cy="7" r="4"></circle>
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-          <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
         </svg>
       </span>
       <span>Люди</span>
     </button>
     <button type="button" class="bottom-nav-item" data-tab="profile">
-      <span class="nav-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
           <circle cx="12" cy="7" r="4"></circle>
         </svg>
@@ -491,6 +389,20 @@
       </svg>
       <span>Удалить</span>
     </button>
+  </div>
+
+  <!-- Контекстное меню чата -->
+  <div id="roomContextMenu" class="msg-context-menu hidden" role="menu">
+    <button id="roomCtxPinBtn" type="button" class="dropdown-item" role="menuitem">Закрепить</button>
+    <button id="roomCtxMuteBtn" type="button" class="dropdown-item" role="menuitem">Отключить уведомления</button>
+    <button id="roomCtxClearBtn" type="button" class="dropdown-item" role="menuitem">Очистить историю</button>
+    <button id="roomCtxLeaveBtn" type="button" class="dropdown-item danger hidden" role="menuitem">Выйти / Удалить</button>
+    <button id="roomCtxBlockBtn" type="button" class="dropdown-item danger hidden" role="menuitem">Заблокировать</button>
+  </div>
+
+  <!-- Лайтбокс аватарки -->
+  <div id="avatarLightbox" class="lightbox-backdrop hidden">
+    <img id="avatarLightboxImg" src="" alt="Аватар" />
   </div>
 
   <!-- Модальное окно Информация / Управление чатом -->
@@ -648,7 +560,7 @@
     </div>
   </div>
 
-  <!-- Модальное окно аудиозвонка / видеокружка -->
+  <!-- Модальное окно аудио/видеозвонка / видеокружка -->
   <div id="callModal" class="modal-backdrop hidden">
     <div class="modal-card call-modal-card">
       <div class="modal-header">
@@ -662,7 +574,15 @@
       </div>
       <div id="callModalBody" class="modal-body-stack">
         <video id="circleRecordPreview" class="circle-preview hidden" autoplay muted playsinline></video>
+        <div id="webrtcVideosWrap" class="webrtc-videos hidden">
+          <video id="remoteVideo" autoplay playsinline></video>
+          <video id="localVideo" autoplay playsinline muted></video>
+        </div>
         <p id="callModalStatus" class="subtitle">Подключение...</p>
+      </div>
+      <div id="incomingCallActions" class="modal-footer hidden" style="justify-content:center;">
+        <button id="acceptCallBtn" type="button" class="btn btn-primary">Принять</button>
+        <button id="rejectCallBtn" type="button" class="btn btn-danger-outline">Отклонить</button>
       </div>
       <div class="modal-footer">
         <button id="callHangupBtn" type="button" class="btn btn-danger-outline">Завершить</button>
