@@ -181,6 +181,28 @@ function escapeHtml(str = "") {
     .replace(/'/g, "&#039;");
 }
 
+function decodeUsername(raw = "") {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  for (let i = 0; i < 3; i += 1) {
+    if (!/%[0-9A-Fa-f]{2}/.test(s)) break;
+    try {
+      const next = decodeURIComponent(s);
+      if (next === s) break;
+      s = next;
+    } catch (_) {
+      break;
+    }
+  }
+  return s.replace(/^@+/, "").trim();
+}
+
+function formatHandle(user) {
+  const raw = user?.username || user?.id || "";
+  const clean = decodeUsername(raw) || String(raw).replace(/^@+/, "");
+  return `@${clean}`;
+}
+
 function showToast(msg, type = "info") {
   const container = $("toastContainer");
   if (!container) return;
@@ -256,22 +278,25 @@ function normalizeNickname(nick) {
 }
 
 function normalizeUsername(u) {
-  return String(u || "").trim().toLowerCase().replace(/^@+/, "").replace(/[^a-z0-9_]/g, "");
+  const decoded = decodeUsername(u);
+  return decoded.toLowerCase().replace(/[^a-z0-9а-яё_]/gi, "");
 }
 
 function getDisplayUser(user) {
   if (!user) return user;
+  const cleanHandle = decodeUsername(user.username || user.id) || user.id;
   if (state.currentUser && user.id === state.currentUser.id) {
     return {
       ...user,
-      nickname: user.displayName || user.nickname || user.id,
-      username: user.username || user.id,
+      nickname: user.displayName || user.nickname || cleanHandle,
+      username: cleanHandle,
     };
   }
   const local = getLocalContact(user.id);
   return {
     ...user,
-    nickname: local?.name || user.displayName || user.nickname || user.id,
+    nickname: local?.name || user.displayName || user.nickname || cleanHandle,
+    username: cleanHandle,
     avatar: local?.avatar || user.avatar || user.avatarUrl || "",
     avatarUrl: local?.avatar || user.avatarUrl || user.avatar || "",
   };
@@ -284,11 +309,12 @@ function getEntityAvatarSrc(entity) {
 function cacheUserProfile(user) {
   if (!user?.id) return;
   try {
+    const cleanHandle = decodeUsername(user.username || user.id) || user.id;
     const safeCache = {
       id: user.id,
       nickname: user.nickname || "",
       displayName: user.displayName || user.nickname || "",
-      username: user.username || user.id,
+      username: cleanHandle,
       avatar: user.avatar || user.avatarUrl || "",
       avatarUrl: user.avatarUrl || user.avatar || "",
       avatarColor: user.avatarColor || "#3b82f6",
@@ -720,7 +746,7 @@ function renderUserUI() {
   const me = state.currentUser;
   if (!me) return;
   const displayName = me.displayName || me.nickname;
-  const handle = me.username || me.id;
+  const handle = decodeUsername(me.username || me.id) || me.id;
 
   $("sidebarUserCard").innerHTML = `
     ${avatarHtml(me, "avatar-sm")}
@@ -997,7 +1023,7 @@ function renderFriends() {
                 <span class="post-author-name">${escapeHtml(u.nickname)}</span>
                 ${u.isAdmin ? `<span class="dev-badge">Разработчик</span>` : ""}
               </div>
-              <div class="subtitle">@${escapeHtml(u.username || u.id)}</div>
+              <div class="subtitle" style="word-break:break-word;">${escapeHtml(formatHandle(u))}</div>
               <div class="online-status-row ${online ? "is-online" : ""}">
                 <span class="online-dot"></span>
                 <span>${escapeHtml(formatLastSeen(rawU))}</span>
@@ -1541,7 +1567,7 @@ function openChatInfoModal() {
       <div class="info-hero">
         ${avatarHtml(peer, "avatar-xxl", "avatar-clickable")}
         <div class="info-hero-title">${escapeHtml(peer.nickname)}</div>
-        <div class="info-hero-handle">@${escapeHtml(rawPeer.username || rawPeer.id)}</div>
+        <div class="info-hero-handle">${escapeHtml(formatHandle(rawPeer))}</div>
         <div class="online-status-row ${isUserOnline(rawPeer) ? "is-online" : ""}">
           <span class="online-dot"></span>
           <span>${escapeHtml(formatLastSeen(rawPeer))}</span>
@@ -2558,7 +2584,7 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast("Имя и username (от 2 символов) обязательны", "error");
       return;
     }
-    const taken = state.users.some((u) => u.id !== me.id && (u.username || u.id) === username);
+    const taken = state.users.some((u) => u.id !== me.id && normalizeUsername(u.username || u.id) === username);
     if (taken) {
       showToast("Этот @username уже занят", "error");
       return;
